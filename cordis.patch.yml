@@ -1,0 +1,3 @@
+- insert:
+    - id: conversation-snapshot
+      name: dsh-conversation-snapshot-restore-delete

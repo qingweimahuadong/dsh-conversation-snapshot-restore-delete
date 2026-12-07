@@ -1,0 +1,68 @@
+{
+  "name": "dsh-conversation-snapshot-restore-delete",
+  "version": "1.0.0",
+  "description": "Conversation snapshots, one-click rollback, clean deletion and full DSH backups: snapshot every new conversation, roll it back together with its files, delete old conversations without residue, and restore the whole DSH to a backup point. 对话快照、一键回滚、彻底删除与整机备份：每个新对话自动快照，可连对话带文件一起回滚；旧对话可连记录和附件删干净；整份 DSH 可备份还原。",
+  "type": "module",
+  "license": "MIT",
+  "main": "index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qingweimahuadong/dsh-conversation-snapshot-restore-delete.git"
+  },
+  "homepage": "https://github.com/qingweimahuadong/dsh-conversation-snapshot-restore-delete#readme",
+  "bugs": {
+    "url": "https://github.com/qingweimahuadong/dsh-conversation-snapshot-restore-delete/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib/*.js",
+    "restore-helper.ps1",
+    "restore-runner.js",
+    "restore-progress.ps1",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs/*.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "deepseek-plugin",
+    "conversation",
+    "session",
+    "snapshot",
+    "rollback",
+    "undo",
+    "restore",
+    "delete",
+    "cleanup",
+    "trash",
+    "backup",
+    "workspace",
+    "data-recovery"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+  }
+}
