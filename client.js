@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
       deleteSelected: '删除选中', batchDeleteConfirm: '删除选中的 {count} 份快照？快照不进入回收站，删除后不能再还原到这些快照。',
       batchDeleteDone: '已删除 {count} 份快照', batchDeletePartial: '已删除 {count} 份，失败 {failed} 份',
       deleteTabTitle: '删除对话',
-      deleteTabDesc: '选择要删除的对话，先扫描出清单，再执行。文件会先移入回收站。这里也会列出侧栏没显示的空对话和未分组会话。',
+      deleteTabDesc: '选择要删除的对话（子对话会缩进挂在主对话下面），先扫描出清单，再执行。文件会先移入回收站；删除主对话会连同跟随它的子对话一起删除。这里也会列出侧栏没显示的空对话和未分组会话。',
       selectConversation: '选择对话', scan: '扫描', scanning: '正在扫描…', plan: '删除计划',
       records: '对话记录', filesCreated: '新建的文件', modified: '被修改的文件（无快照，无法直接还原）',
       shared: '仍被其他对话使用（保留）', attachments: '附件', schedules: '定时任务',
@@ -57,7 +57,7 @@ window.__ModuleLoader__.load({
       skip: '跳过', openFolder: '打开所在文件夹', errors: '失败项', removed: '已移入回收站',
       trashEmpty: '对话回收站是空的', origin: '原位置', size: '大小', purge: '彻底删除', clearTrash: '清空回收站',
       clearTrashConfirm: '清空回收站？里面的文件与会话记录会被彻底删除，不能恢复。',
-      trashDesc: '这里存放这些操作移走的文件、会话记录和投影缓存：删除对话、彻底删除工作区、还原快照。同一对话的日志和缓存会分成两条显示，还原对话时会一起恢复。删除快照本身不进回收站，是直接删除。',
+      trashDesc: '这里按对话分组存放这些操作移走的文件、会话记录和投影缓存：删除对话、彻底删除工作区、还原快照。子智能体对话会作为「子对话」挂在主对话分组下面，并标出「属于《主对话标题》」；还原整组会把对话记录和文件一起放回。删除快照本身不进回收站，是直接删除。',
       trashCacheHint: '同一次对话的缓存，还原对话时会一起恢复',
       trashNameSession: '已删除的对话「{title}」',
       trashNameSessionUnknown: '已删除的对话（{id}）',
@@ -68,6 +68,25 @@ window.__ModuleLoader__.load({
       trashNameCreatedFile: '对话创建的文件：{name}',
       trashNameAttachment: '对话附件（{name}）',
       trashWithChildren: '（还有 {count} 项）',
+      trashGroupConversation: '已删除的对话《{title}》',
+      trashGroupConversationUnknown: '已删除的对话（{id}）',
+      trashSubagentGroup: '子对话《{title}》',
+      trashSubagentGroupParent: '子对话《{title}》 · 属于《{parent}》',
+      trashSubagentGroupOrphan: '子对话《{title}》（主对话不在回收站）',
+      trashGroupWorkspace: '工作区《{title}》',
+      trashGroupUnknown: '未知对话',
+      trashGroupUnknownHint: '旧条目没有归属信息，无法判断属于哪个对话；可以单独还原或彻底删除。',
+      trashItemsCount: '{count} 项',
+      trashGroupRestore: '还原整组',
+      trashGroupPurge: '彻底删除整组',
+      trashGroupRestoreConfirm: '还原这一组共 {count} 项？对话记录会放回原位置，并尝试重新挂回工作区。',
+      trashGroupPurgeConfirm: '彻底删除这一组共 {count} 项？删除后不能恢复。',
+      trashRestoredCount: '已还原 {count} 项',
+      trashPurgedCount: '已彻底删除 {count} 项',
+      trashRestorePartial: '还原完成，但有 {failed} 项失败',
+      trashCascadeEvidence: '删除这个对话时，一并删除了 {count} 个子对话',
+      trashCascadeAudit: '最近级联：{time} 删除《{title}》时一并删除了 {count} 个子对话',
+      trashAuditTitle: '级联删除记录',
       backupDesc: '像 Windows 还原点：把 DSH 数据和所有工作区整体存一份，之后可以回到这个时刻。',
       backupName: '备份名称', backupIncludeApp: '包含 DSH 程序目录（较大，还原需重启）', createBackup: '创建备份',
       backupList: '备份列表', backupEmpty: '还没有备份', backupRestore: '还原到此时刻…',
@@ -94,6 +113,18 @@ window.__ModuleLoader__.load({
       notice: '提示', readOnlyHint: '这里只显示路径、大小和时间，不读取对话内容。',
       menuDeleteSession: '删除对话…', deleteDialogDesc: '先扫描这个对话创建的东西，确认后再删。文件会先进回收站。',
       deleteDialogWarn: '对话会被停止并从列表移除，它的记录、附件和定时任务会一起清理。',
+      childSession: '子对话',
+      childrenCount: '{count} 个子对话',
+      childOf: '属于《{title}》',
+      orphanChildren: '孤立子对话（原父对话已不在列表）',
+      orphanChildHint: '原父对话已不在列表',
+      childSessionHint: '这是子智能体对话，跟随主对话「{title}」；删除主对话或回滚主对话时会一起消失。',
+      childSessionOrphanHint: '这是子智能体对话，但它的原主对话已不在列表里。',
+      cascadeChildrenSection: '跟随本对话的子对话',
+      cascadeWillDelete: '将同时删除 {count} 个子对话：{titles}',
+      cascadeWillDeleteShort: '将同时删除 {count} 个子对话（它们跟随本对话）。',
+      cascadeDeleted: '一并删除了 {count} 个子对话',
+      cascadeFailed: '子对话删除失败 {count} 项',
       scanningSession: '正在扫描这个对话创建的内容…', recordsCount: '{count} 个记录目录',
       filesCount: '{count} 个文件', noFiles: '没有扫描到需要清理的文件',
       confirmDelete: '确认删除', deleteSummary: '已移入回收站 {removed} 项',
@@ -152,7 +183,7 @@ window.__ModuleLoader__.load({
       deleteSelected: 'Delete selected', batchDeleteConfirm: 'Delete the {count} selected snapshots? Snapshots do not go to the trash; they cannot be restored after deletion.',
       batchDeleteDone: 'Deleted {count} snapshots', batchDeletePartial: 'Deleted {count}, {failed} failed',
       deleteTabTitle: 'Delete conversation',
-      deleteTabDesc: 'Pick a conversation, scan the plan, then delete. Files move to trash first. Empty and ungrouped sessions that the sidebar hides are listed here too.',
+      deleteTabDesc: 'Pick a conversation (sub-conversations are indented under their main conversation), scan the plan, then delete. Files move to trash first; deleting a main conversation also deletes the sub-conversations that follow it. Empty and ungrouped sessions that the sidebar hides are listed here too.',
       selectConversation: 'Conversation', scan: 'Scan', scanning: 'Scanning…', plan: 'Deletion plan',
       records: 'Conversation records', filesCreated: 'Files it created', modified: 'Modified files (no snapshot)',
       shared: 'Still used by other conversations (kept)', attachments: 'Attachments', schedules: 'Scheduled tasks',
@@ -161,7 +192,7 @@ window.__ModuleLoader__.load({
       skip: 'Skip', openFolder: 'Open folder', errors: 'Failures', removed: 'Moved to trash',
       trashEmpty: 'Conversation trash is empty', origin: 'Original path', size: 'Size', purge: 'Delete permanently', clearTrash: 'Empty trash',
       clearTrashConfirm: 'Empty the trash? Files and conversation records inside are deleted permanently.',
-      trashDesc: 'Items here were moved out when deleting conversations, deleting a workspace, or restoring a snapshot: files, session records and projection caches. A conversation and its cache appear as two rows and are restored together. Deleting a snapshot does not use the trash; it is permanent.',
+      trashDesc: 'Items here are grouped by conversation: files, session records and projection caches moved out by deleting a conversation, deleting a workspace or restoring a snapshot. Subagent conversations appear as "sub-conversations" under their main conversation and say which conversation they belong to. Restoring a group puts the records and files back together. Deleting a snapshot does not use the trash; it is permanent.',
       trashCacheHint: 'Cache of the same conversation; restored together with it',
       trashNameSession: 'Deleted conversation "{title}"',
       trashNameSessionUnknown: 'Deleted conversation ({id})',
@@ -172,6 +203,25 @@ window.__ModuleLoader__.load({
       trashNameCreatedFile: 'File created by the conversation: {name}',
       trashNameAttachment: 'Conversation attachment ({name})',
       trashWithChildren: '({count} more items)',
+      trashGroupConversation: 'Deleted conversation "{title}"',
+      trashGroupConversationUnknown: 'Deleted conversation ({id})',
+      trashSubagentGroup: 'Sub-conversation "{title}"',
+      trashSubagentGroupParent: 'Sub-conversation "{title}" · belongs to "{parent}"',
+      trashSubagentGroupOrphan: 'Sub-conversation "{title}" (main conversation not in trash)',
+      trashGroupWorkspace: 'Workspace "{title}"',
+      trashGroupUnknown: 'Unknown conversation',
+      trashGroupUnknownHint: 'Older entries carry no ownership information, so the conversation is unknown. Restore or delete them individually.',
+      trashItemsCount: '{count} items',
+      trashGroupRestore: 'Restore group',
+      trashGroupPurge: 'Delete group permanently',
+      trashGroupRestoreConfirm: 'Restore all {count} items in this group? Conversation records return to their original place and are attached back to the workspace.',
+      trashGroupPurgeConfirm: 'Permanently delete all {count} items in this group? This cannot be undone.',
+      trashRestoredCount: 'Restored {count} items',
+      trashPurgedCount: 'Permanently deleted {count} items',
+      trashRestorePartial: 'Restored, but {failed} items failed',
+      trashCascadeEvidence: 'Deleting this conversation also deleted {count} sub-conversations',
+      trashCascadeAudit: 'Recent cascade: "{title}" was deleted together with {count} sub-conversations at {time}',
+      trashAuditTitle: 'Cascade audit',
       backupDesc: 'Like a Windows restore point: capture DSH data and every workspace, return to this moment later.',
       backupName: 'Backup name', backupIncludeApp: 'Include the DSH program directory (large, restart required)', createBackup: 'Create backup',
       backupList: 'Backups', backupEmpty: 'No backups yet', backupRestore: 'Restore to this point…',
@@ -198,6 +248,18 @@ window.__ModuleLoader__.load({
       notice: 'Notice', readOnlyHint: 'Only paths, sizes and times are shown; conversation content is never read.',
       menuDeleteSession: 'Delete conversation…', deleteDialogDesc: 'Scan what this conversation created, confirm, then delete. Files move to trash first.',
       deleteDialogWarn: 'The conversation is stopped and removed from the list; its records, attachments and scheduled tasks are cleaned up too.',
+      childSession: 'sub-conversation',
+      childrenCount: '{count} sub-conversations',
+      childOf: 'belongs to "{title}"',
+      orphanChildren: 'Orphan sub-conversations (parent is gone)',
+      orphanChildHint: 'parent is gone',
+      childSessionHint: 'This is a subagent conversation that follows "{title}"; it disappears when the main conversation is deleted or rolled back.',
+      childSessionOrphanHint: 'This is a subagent conversation, but its main conversation is no longer listed.',
+      cascadeChildrenSection: 'Sub-conversations following this one',
+      cascadeWillDelete: 'This also deletes {count} sub-conversations: {titles}',
+      cascadeWillDeleteShort: 'This also deletes {count} sub-conversations that follow it.',
+      cascadeDeleted: 'Also deleted {count} sub-conversations',
+      cascadeFailed: 'Failed to delete {count} sub-conversations',
       scanningSession: 'Scanning what this conversation created…', recordsCount: '{count} record folders',
       filesCount: '{count} files', noFiles: 'No files found to clean up',
       confirmDelete: 'Delete', deleteSummary: '{removed} items moved to trash',
@@ -268,6 +330,11 @@ window.__ModuleLoader__.load({
 .dcs-check{display:flex;align-items:center;gap:6px;font-size:12px}
 .dcs-list{max-height:220px;overflow:auto;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.1));border-radius:6px;padding:6px 8px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.02))}
 .dcs-listRow{display:flex;gap:8px;align-items:flex-start;padding:2px 0;font-size:12px}
+.dcs-trashGroup > td{background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04));font-weight:600;padding-top:7px;padding-bottom:7px}
+.dcs-trashSubGroup > td{background:color-mix(in srgb,var(--dsw-alias-label-primary,#111) 4%,transparent);font-weight:600;padding-top:5px;padding-bottom:5px}
+.dcs-trashItemSub td:first-child{padding-left:34px}
+.dcs-tree{color:color-mix(in srgb,var(--dsw-alias-label-primary,#111) 45%,transparent);font-family:ui-monospace,Consolas,monospace}
+.dcs-btnTiny{padding:0 6px;min-width:22px;font-size:12px}
 .dcs-progress{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04))}
 .dcs-bar{height:6px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#111) 14%,transparent);overflow:hidden}
 .dcs-barFill{height:100%;background:#0f62fe;width:0%;transition:width .2s ease-out}
@@ -328,6 +395,77 @@ window.__ModuleLoader__.load({
       return String(template).replace(/\{(\w+)\}/g, (match, key) => (
         Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match
       ))
+    }
+
+    function shortSessionId(value) {
+      return String(value ?? '').replace(/^session-/, '').slice(0, 8)
+    }
+
+    function normalizePathKey(value) {
+      return String(value ?? '').replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase()
+    }
+
+    /** Parent/child links between main conversations and subagent conversations. */
+    function sessionTree(sessions) {
+      const list = (Array.isArray(sessions) ? sessions : [])
+        .filter(row => row !== null && typeof row === 'object' && typeof row.id === 'string' && row.id !== '')
+      const byId = new Map(list.map(row => [row.id, row]))
+      const isSubagent = (row) => row?.origin === 'subagent' || row?.isSubagent === true
+      const parentOf = (row) => (isSubagent(row) && typeof row.parentSession === 'string' ? row.parentSession : '')
+      const byParent = new Map()
+      for (const row of list) {
+        const parent = parentOf(row)
+        if (parent === '' || !byId.has(parent)) continue
+        const bucket = byParent.get(parent)
+        if (bucket === undefined) byParent.set(parent, [row])
+        else bucket.push(row)
+      }
+      for (const bucket of byParent.values()) bucket.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+      const childrenOf = (id) => byParent.get(id) ?? []
+      const descendants = (id) => {
+        const out = []
+        const seen = new Set([id])
+        let queue = [id]
+        while (queue.length > 0) {
+          const next = []
+          for (const current of queue) {
+            for (const child of childrenOf(current)) {
+              if (seen.has(child.id)) continue
+              seen.add(child.id)
+              out.push(child)
+              next.push(child.id)
+            }
+          }
+          queue = next
+        }
+        return out
+      }
+      const orphans = (() => {
+        const roots = list.filter(row => !isSubagent(row))
+        const reachable = new Set()
+        for (const root of roots) {
+          reachable.add(root.id)
+          for (const row of descendants(root.id)) reachable.add(row.id)
+        }
+        return list.filter(row => !reachable.has(row.id))
+      })()
+      const roots = list.filter(row => !isSubagent(row))
+      return { list, byId, childrenOf, descendants, childCount: id => descendants(id).length, orphans, roots }
+    }
+
+    /** "titles of up to five children…" for a confirm line. */
+    function cascadeTitleList(children) {
+      const names = (Array.isArray(children) ? children : [])
+        .map(child => (typeof child?.title === 'string' && child.title !== '' ? child.title : shortSessionId(child?.id)))
+        .filter(name => name !== '')
+      const shown = names.slice(0, 5).join('、')
+      return names.length > 5 ? `${shown}…` : shown
+    }
+
+    function cascadeLine(children, template) {
+      const count = Array.isArray(children) ? children.length : 0
+      if (count === 0) return ''
+      return format(template ?? T.cascadeWillDeleteShort, { count, titles: cascadeTitleList(children) })
     }
 
     async function api(path, body, method) {
@@ -593,11 +731,36 @@ window.__ModuleLoader__.load({
         lines.push(format(T.linesMismatch, { count: counts.mismatched }))
       }
       if ((counts.errors ?? 0) > 0) lines.push(format(T.linesErrors, { count: counts.errors }))
+      const cascadeCount = result?.cascade?.count ?? counts.children ?? 0
+      if (cascadeCount > 0) lines.push(format(T.cascadeDeleted, { count: cascadeCount }))
+      if ((result?.cascade?.errors ?? 0) > 0) lines.push(format(T.cascadeFailed, { count: result.cascade.errors }))
       return lines
     }
 
+    /** Find the newest undoable snapshot of a workspace and its subagent count. */
+    async function undoPreview(workspacePath) {
+      try {
+        const state = await api('/state')
+        const key = normalizePathKey(workspacePath)
+        const snapshot = (state.snapshots || []).find(item =>
+          !item.undoneAt && (key === '' || normalizePathKey(item.workspacePath) === key))
+        if (snapshot === undefined) return { loaded: true, snapshot: null, children: [] }
+        const tree = sessionTree(state.sessions)
+        const ids = tree.descendants(snapshot.sessionId)
+        return { loaded: true, snapshot, children: ids.map(row => ({ id: row.id, title: row.title })) }
+      } catch {
+        return { loaded: false, snapshot: null, children: [] }
+      }
+    }
+
     async function undoByWorkspace(workspacePath) {
-      if (!(await confirmDialog(T.title, T.undoConfirm, T.restore))) return
+      const preview = await undoPreview(workspacePath)
+      if (preview.loaded && preview.snapshot === null) {
+        showResultDialog('info', T.notice, [T.noSnapshot])
+        return
+      }
+      const message = [T.undoConfirm, ...(preview.children.length > 0 ? [cascadeLine(preview.children)] : [])]
+      if (!(await confirmDialog(T.title, message.join('\n\n'), T.restore))) return
       const progress = openProgress(T.menuUndo)
       try {
         const result = await api('/undo', { workspacePath, confirmed: true })
@@ -618,7 +781,10 @@ window.__ModuleLoader__.load({
           showResultDialog('info', T.notice, [T.noSnapshot])
           return
         }
-        if (!(await confirmDialog(T.title, T.undoConfirm, T.restore))) return
+        const tree = sessionTree(state.sessions)
+        const children = tree.descendants(snapshot.sessionId).map(row => ({ id: row.id, title: row.title }))
+        const message = [T.undoConfirm, ...(children.length > 0 ? [cascadeLine(children)] : [])]
+        if (!(await confirmDialog(T.title, message.join('\n\n'), T.restore))) return
         const progress = openProgress(T.menuUndo)
         try {
           const result = await api('/undo', { snapshotId: snapshot.id, confirmed: true })
@@ -776,10 +942,27 @@ window.__ModuleLoader__.load({
         item.textContent = text
         return item
       }
+      const cascadeChildren = Array.isArray(plan?.cascade?.children) ? plan.cascade.children : []
+      const cascadeCount = Math.max(cascadeChildren.length, Number(plan?.cascade?.count) || 0)
+      if (plan?.session?.origin === 'subagent') {
+        const relation = document.createElement('div')
+        relation.className = 'dcs-hint'
+        relation.textContent = plan.session.parentSession
+          ? format(T.childSessionHint, { title: shortSessionId(plan.session.parentSession) })
+          : T.childSessionOrphanHint
+        body.appendChild(relation)
+      }
       summary.appendChild(badge(format(T.recordsCount, { count: plan?.records?.directories?.length ?? 0 })))
       if (plan?.records?.projcache) summary.appendChild(badge('projcache'))
       const scheduleCount = plan?.records?.schedules?.length ?? 0
       if (scheduleCount > 0) summary.appendChild(badge(`${scheduleCount} · ${T.schedules}`))
+      if (cascadeCount > 0) {
+        summary.appendChild(badge(format(T.childrenCount, { count: cascadeCount })))
+        warn.textContent = `${T.deleteDialogWarn} ${format(T.cascadeWillDelete, {
+          count: cascadeCount,
+          titles: cascadeTitleList(cascadeChildren),
+        })}`
+      }
       body.appendChild(summary)
 
       const selection = new Set((plan?.files?.created ?? []).map(row => row.path))
@@ -827,6 +1010,26 @@ window.__ModuleLoader__.load({
         row.append(box, text)
         return { row, box }
       }
+      if (cascadeChildren.length > 0) {
+        const block = document.createElement('div')
+        const head = document.createElement('strong')
+        head.textContent = T.cascadeChildrenSection
+        const list = document.createElement('div')
+        list.className = 'dcs-list'
+        for (const child of cascadeChildren) {
+          const line = document.createElement('div')
+          line.className = 'dcs-listRow'
+          const icon = document.createElement('span')
+          icon.className = 'dcs-muted'
+          icon.textContent = '└─ '
+          const text = document.createElement('span')
+          text.textContent = `${T.childSession}：${typeof child.title === 'string' && child.title !== '' ? child.title : shortSessionId(child.id)}`
+          line.append(icon, text)
+          list.appendChild(line)
+        }
+        block.append(head, list)
+        body.appendChild(block)
+      }
       const attachments = toggle(T.attachments, true)
       const schedules = toggle(T.schedules, true)
       body.append(attachments.row, schedules.row)
@@ -861,6 +1064,8 @@ window.__ModuleLoader__.load({
           const residue = result.residue ?? null
           const lines = [format(T.deleteSummary, { removed: result.counts?.removed ?? 0 })]
           if ((result.counts?.errors ?? 0) > 0) lines.push(format(T.linesErrors, { count: result.counts.errors }))
+          if ((result.cascade?.count ?? 0) > 0) lines.push(format(T.cascadeDeleted, { count: result.cascade.count }))
+          if ((result.cascade?.errors ?? 0) > 0) lines.push(format(T.cascadeFailed, { count: result.cascade.errors }))
           if (residue !== null) {
             lines.push(format(T.linesResidue, {
               status: residue.clean === true
@@ -986,6 +1191,7 @@ window.__ModuleLoader__.load({
 
     function SnapshotsTab({ state, action, busy }) {
       const rows = state.snapshots ?? []
+      const tree = sessionTree(state.sessions)
       const [selected, setSelected] = React.useState(new Set())
       const selectedRows = rows.filter(row => selected.has(row.id))
       const allSelected = rows.length > 0 && selectedRows.length === rows.length
@@ -1088,7 +1294,10 @@ window.__ModuleLoader__.load({
                   h('button', {
                     className: 'dcs-btn', disabled: busy,
                     onClick: async () => {
-                      if (!window.confirm(format(T.restoreConfirm, { title: conversationName(row) }))) return
+                      const children = tree.descendants(row.sessionId).map(child => ({ id: child.id, title: child.title }))
+                      const message = [format(T.restoreConfirm, { title: conversationName(row) })]
+                      if (children.length > 0) message.push(format(T.cascadeWillDeleteShort, { count: children.length }))
+                      if (!window.confirm(message.join('\n\n'))) return
                       await action(() => api('/snapshot/restore', { snapshotId: row.id, confirmed: true, deleteCreated: true, deleteSession: true }),
                         T.restore, (response) => ({
                           title: T.okSnapshotRestored,
@@ -1112,12 +1321,16 @@ window.__ModuleLoader__.load({
 
     function DeleteTab({ state, action, busy }) {
       const sessions = state.sessions ?? []
+      const tree = sessionTree(sessions)
       const [sessionId, setSessionId] = React.useState('')
       const [plan, setPlan] = React.useState(null)
       const [selection, setSelection] = React.useState([])
       const [confirmText, setConfirmText] = React.useState('')
       const [result, setResult] = React.useState(null)
       const [suggestion, setSuggestion] = React.useState(null)
+      const selectedSession = tree.byId.get(sessionId) ?? null
+      const cascadeChildren = Array.isArray(plan?.cascade?.children) ? plan.cascade.children : []
+      const cascadeCount = Math.max(cascadeChildren.length, Number(plan?.cascade?.count) || 0)
 
       const scan = async () => {
         if (sessionId === '') return
@@ -1139,6 +1352,14 @@ window.__ModuleLoader__.load({
 
       const execute = async () => {
         if (confirmText.trim().toUpperCase() !== 'DELETE') return
+        const message = [T.deleteDialogWarn]
+        if (cascadeCount > 0) {
+          message.push(format(T.cascadeWillDelete, {
+            count: cascadeCount,
+            titles: cascadeTitleList(cascadeChildren),
+          }))
+        }
+        if (!(await confirmDialog(T.confirmDelete, message.join('\n\n'), T.confirmDelete))) return
         await action(async () => {
           const response = await api('/delete/execute', {
             sessionId, confirmed: true, files: selection, attachments: true, schedules: true,
@@ -1147,7 +1368,12 @@ window.__ModuleLoader__.load({
           return response.result
         }, T.execute, (result) => ({
           title: T.okDeleted,
-          lines: [format(T.deleteSummary, { removed: result?.counts?.removed ?? 0 }), T.linesTrash],
+          lines: [
+            format(T.deleteSummary, { removed: result?.counts?.removed ?? 0 }),
+            (result?.cascade?.count ?? 0) > 0 ? format(T.cascadeDeleted, { count: result.cascade.count }) : '',
+            (result?.cascade?.errors ?? 0) > 0 ? format(T.cascadeFailed, { count: result.cascade.errors }) : '',
+            T.linesTrash,
+          ].filter(line => line !== ''),
         }))
       }
 
@@ -1194,6 +1420,14 @@ window.__ModuleLoader__.load({
           h('strong', null, T.schedules),
           h('div', { className: 'dcs-list' }, plan.records.schedules.map(row =>
             h('div', { key: row.id }, row.title || row.id)))),
+        cascadeChildren.length === 0 ? null : h('div', null,
+          h('strong', null, T.cascadeChildrenSection),
+          h('div', { className: 'dcs-list' }, cascadeChildren.map(child =>
+            h('div', { key: child.id, className: 'dcs-listRow' },
+              h('span', { className: 'dcs-muted' }, '└─ '),
+              h('span', null, `${T.childSession}：${typeof child.title === 'string' && child.title !== '' ? child.title : shortSessionId(child.id)}`))))),
+        cascadeCount === 0 ? null : h('div', { className: 'dcs-hint' },
+          format(T.cascadeWillDeleteShort, { count: cascadeCount })),
         h('div', { className: 'dcs-row' },
           h('input', {
             className: 'dcs-input', placeholder: T.confirmHint, value: confirmText,
@@ -1206,6 +1440,7 @@ window.__ModuleLoader__.load({
       const resultNode = result === null ? null : h('div', { className: 'dcs-panel' },
         h('strong', null, T.done),
         h('div', { className: 'dcs-muted' }, `${T.removed}: ${result.counts?.removed ?? 0} · ${T.errors}: ${result.counts?.errors ?? 0}`),
+        (result.cascade?.count ?? 0) > 0 ? h('div', { className: 'dcs-muted' }, format(T.cascadeDeleted, { count: result.cascade.count })) : null,
         result.residue === null || result.residue === undefined ? null : h('div', null,
           h('strong', null, T.residue),
           h('div', { className: result.residue.clean ? 'dcs-badge dcs-badgeOk' : 'dcs-badge dcs-badgeBad' },
@@ -1225,27 +1460,77 @@ window.__ModuleLoader__.load({
         if (session.live) parts.push(T.liveSession)
         return parts.join(' · ')
       }
+      // Subagent conversations are always drawn under their parent, never as a
+      // sibling row: the indent + connector shows that they follow the main
+      // conversation, and the parent row repeats how many follow it.
+      const childOptionLabel = (child, depth) => {
+        const parentId = typeof child.parentSession === 'string' ? child.parentSession : ''
+        const orphan = parentId === '' || !tree.byId.has(parentId)
+        const indent = '　'.repeat(Math.max(1, depth))
+        return `${indent}└─ ${T.childSession}：${sessionLabel(child)}${orphan ? ` · ${T.orphanChildHint}` : ''}`
+      }
+      const sessionOptions = [h('option', { key: '__none', value: '' }, T.selectConversation)]
+      for (const root of tree.roots) {
+        const count = tree.childCount(root.id)
+        sessionOptions.push(h('option', { key: root.id, value: root.id },
+          `${sessionLabel(root)}${count > 0 ? ` · ${format(T.childrenCount, { count })}` : ''}`))
+        const walk = (parentId, depth) => {
+          for (const child of tree.childrenOf(parentId)) {
+            sessionOptions.push(h('option', { key: child.id, value: child.id }, childOptionLabel(child, depth)))
+            walk(child.id, depth + 1)
+          }
+        }
+        walk(root.id, 1)
+      }
+      if (tree.orphans.length > 0) {
+        const orphanOptions = []
+        const seenOrphans = new Set()
+        const visitOrphan = (child, depth) => {
+          if (seenOrphans.has(child.id)) return
+          seenOrphans.add(child.id)
+          orphanOptions.push(h('option', { key: child.id, value: child.id }, childOptionLabel(child, depth)))
+          for (const grand of tree.childrenOf(child.id)) visitOrphan(grand, depth + 1)
+        }
+        for (const child of tree.orphans) {
+          const parentId = typeof child.parentSession === 'string' ? child.parentSession : ''
+          if (parentId !== '' && tree.byId.has(parentId)) continue
+          visitOrphan(child, 1)
+        }
+        sessionOptions.push(h('optgroup', { key: '__orphans', label: T.orphanChildren }, orphanOptions))
+      }
+      const relationNode = selectedSession === null
+        || !(selectedSession.origin === 'subagent' || selectedSession.isSubagent === true)
+        ? null
+        : h('div', { className: 'dcs-hint' },
+          selectedSession.parentSession && tree.byId.has(selectedSession.parentSession)
+            ? format(T.childSessionHint, { title: sessionLabel(tree.byId.get(selectedSession.parentSession)) })
+            : T.childSessionOrphanHint)
       return h('div', { className: 'dcs-panel' },
         h('div', { className: 'dcs-desc' }, T.deleteTabDesc),
         h('div', { className: 'dcs-row' },
           h('select', {
             className: 'dcs-select', value: sessionId, disabled: busy,
             onChange: (event) => { setSessionId(event.target.value); setPlan(null); setResult(null) },
-          }, h('option', { value: '' }, T.selectConversation),
-            sessions.map(session => h('option', { key: session.id, value: session.id },
-              sessionLabel(session)))),
+          }, sessionOptions),
           h('button', { className: 'dcs-btn', disabled: busy || sessionId === '', onClick: scan }, T.scan)),
+        relationNode,
         planNode,
         resultNode)
     }
 
     function TrashTab({ state, action, busy }) {
       const items = state.trash ?? []
+      const sessions = state.sessions ?? []
       const [collapsed, setCollapsed] = React.useState(new Set())
-      const shortId = (id) => String(id ?? '').replace(/^session-/, '').slice(0, 8)
+      const sessionById = new Map((Array.isArray(sessions) ? sessions : []).map(row => [row?.id, row]))
       const baseName = (value) => String(value ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
+      const shortId = (id) => String(id ?? '').replace(/^session-/, '').slice(0, 8)
+      const atOf = (item) => {
+        const ms = Date.parse(typeof item?.at === 'string' ? item.at : '')
+        return Number.isFinite(ms) ? ms : 0
+      }
       const sessionTitle = (id) => {
-        const found = (state.sessions ?? []).find(item => item.id === id)
+        const found = sessionById.get(id)
         if (found === undefined || typeof found.title !== 'string') return ''
         return found.title !== '' && found.title !== id ? found.title : ''
       }
@@ -1273,97 +1558,233 @@ window.__ModuleLoader__.load({
         if (item.kind === 'attachment') return format(T.trashNameAttachment, { name: baseName(item.origin).slice(0, 12) })
         return item.name ?? item.kind
       }
-      const parents = items.filter(item => item.kind === 'session-log' && item.sessionId)
-      const parentIds = new Set(parents.map(item => item.sessionId))
-      const childrenOf = (sessionId) => items.filter(item => item.sessionId === sessionId && item.kind !== 'session-log')
-      const orphans = items.filter(item => !(item.kind === 'session-log' && item.sessionId)
-        && !(item.sessionId && parentIds.has(item.sessionId)))
-      const grouped = []
-      for (const parent of parents) {
-        const children = childrenOf(parent.sessionId)
-        grouped.push({ entry: parent, child: false, children })
-        if (!collapsed.has(parent.sessionId)) {
-          for (const child of children) grouped.push({ entry: child, child: true, children: [] })
+      const kindRank = (item) => (item.kind === 'session-log' ? 0 : item.kind === 'projcache' ? 1 : 2)
+      const orderItems = (list) => [...list].sort((a, b) => kindRank(a) - kindRank(b) || atOf(b) - atOf(a))
+      const sizeLabel = (item) => ((item.size ?? 0) > 0 ? fmtBytes(item.size) : '—')
+
+      // ── group by conversation (subagents belong to their root conversation) ──
+      const groupKeyOf = (item) => {
+        const sessionId = typeof item.sessionId === 'string' ? item.sessionId : ''
+        if (sessionId !== '') {
+          if (item.isSubagent === true) return `c:${item.rootSessionId || item.parentSessionId || sessionId}`
+          return `c:${sessionId}`
+        }
+        if (item.groupKind === 'workspace') return `w:${item.workspaceId || item.workspaceTitle || item.origin || item.id}`
+        return '__unknown'
+      }
+      const groupMap = new Map()
+      for (const item of items) {
+        const key = groupKeyOf(item)
+        let group = groupMap.get(key)
+        if (group === undefined) {
+          const kind = key === '__unknown' ? 'unknown' : key.startsWith('w:') ? 'workspace' : 'conversation'
+          group = { key, kind, items: [], subagents: new Map(), latest: 0 }
+          groupMap.set(key, group)
+        }
+        group.items.push(item)
+        group.latest = Math.max(group.latest, atOf(item))
+        if (item.isSubagent === true && typeof item.sessionId === 'string' && item.sessionId !== '') {
+          let sub = group.subagents.get(item.sessionId)
+          if (sub === undefined) {
+            sub = { sessionId: item.sessionId, items: [], latest: 0 }
+            group.subagents.set(item.sessionId, sub)
+          }
+          sub.items.push(item)
+          sub.latest = Math.max(sub.latest, atOf(item))
         }
       }
-      for (const orphan of orphans) grouped.push({ entry: orphan, child: false, children: [] })
-      const sizeOf = (item, children) => {
-        const total = (item.size ?? 0) + children.reduce((sum, child) => sum + (child.size ?? 0), 0)
-        return total > 0 ? fmtBytes(total) : '—'
+      const groups = [...groupMap.values()].sort((a, b) => {
+        const rank = (group) => (group.kind === 'conversation' ? 0 : group.kind === 'workspace' ? 1 : 2)
+        return rank(a) - rank(b) || b.latest - a.latest
+      })
+
+      const groupLabel = (group) => {
+        if (group.kind === 'workspace') {
+          const first = group.items[0] ?? {}
+          const title = first.workspaceTitle || first.title || baseName(first.origin) || first.workspaceId || T.unknown
+          return format(T.trashGroupWorkspace, { title })
+        }
+        if (group.kind === 'unknown') return T.trashGroupUnknown
+        const rootId = group.key.slice(2)
+        const own = group.items.find(item => item.sessionId === rootId && item.isSubagent !== true)
+        let title = own === undefined ? '' : titleFor(own)
+        if (title === '') {
+          const any = group.items.find(item => item.sessionId === rootId)
+          title = any === undefined ? '' : titleFor(any)
+        }
+        if (title === '') {
+          const sub = group.items.find(item => item.isSubagent === true)
+          title = (typeof sub?.rootTitle === 'string' && sub.rootTitle !== '') ? sub.rootTitle : ''
+        }
+        if (title === '') title = sessionTitle(rootId)
+        return title === ''
+          ? format(T.trashGroupConversationUnknown, { id: shortId(rootId) })
+          : format(T.trashGroupConversation, { title })
       }
-      const toggleGroup = (sessionId) => {
+      const subagentLabel = (sub) => {
+        const first = sub.items[0] ?? {}
+        const title = titleFor(first) || shortId(sub.sessionId)
+        const parentTitle = typeof first.parentTitle === 'string' && first.parentTitle !== ''
+          ? first.parentTitle
+          : (typeof first.rootTitle === 'string' ? first.rootTitle : '')
+        return parentTitle === ''
+          ? format(T.trashSubagentGroupOrphan, { title })
+          : format(T.trashSubagentGroupParent, { title, parent: parentTitle })
+      }
+      const cascadeEvidence = (group) => {
+        const log = group.items.find(item => item.kind === 'session-log' && Array.isArray(item.cascadeChildren) && item.cascadeChildren.length > 0)
+        if (log === undefined) return null
+        const names = cascadeTitleList(log.cascadeChildren)
+        return h('div', { className: 'dcs-hint' },
+          format(T.trashCascadeEvidence, { count: log.cascadeChildren.length }),
+          names === '' ? '' : `（${names}）`)
+      }
+
+      // ── actions ───────────────────────────────────────────────────────────
+      const toggleGroup = (key) => {
         setCollapsed((current) => {
           const next = new Set(current)
-          if (next.has(sessionId)) next.delete(sessionId)
-          else next.add(sessionId)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
           return next
         })
       }
+      const restoreOrder = (list) => [...list].sort((a, b) => {
+        const rank = (item) => (item.kind === 'session-log'
+          ? (item.isSubagent === true ? 1 : 0)
+          : item.kind === 'projcache' ? 2 : 3)
+        return rank(a) - rank(b)
+      })
+      const restoreItems = async (list) => {
+        if (list.length === 0) return
+        const ordered = restoreOrder(list)
+        const result = await action(async () => {
+          let restored = 0
+          let failed = 0
+          let reload = false
+          for (const item of ordered) {
+            try {
+              await api('/trash/restore', { id: item.id })
+              restored += 1
+              if (item.kind === 'session-log' && item.isSubagent !== true) reload = true
+            } catch {
+              failed += 1
+            }
+          }
+          return { restored, failed, reload }
+        }, undefined, null)
+        if (result === undefined) return
+        if (result.failed > 0) {
+          showFailure(new Error(format(T.trashRestorePartial, { failed: result.failed })))
+          return
+        }
+        if (result.reload === true) {
+          try { sessionStorage.setItem(RESTORE_FLAG_KEY, JSON.stringify({ at: Date.now() })) } catch { }
+          flashAndReload()
+          return
+        }
+        showResultDialog('success', T.okTrashRestored, [format(T.trashRestoredCount, { count: result.restored })])
+      }
+      const purgeItems = async (list) => {
+        if (list.length === 0) return
+        if (!window.confirm(format(T.trashGroupPurgeConfirm, { count: list.length }))) return
+        const result = await action(async () => {
+          let purged = 0
+          const failures = []
+          for (const item of list) {
+            try {
+              await api('/trash/purge', { id: item.id })
+              purged += 1
+            } catch (error) {
+              failures.push(String(error?.message ?? error))
+            }
+          }
+          return { purged, failures }
+        }, undefined, (info) => (info.failures.length === 0
+          ? { title: T.okTrashPurged, lines: [format(T.trashPurgedCount, { count: info.purged })] }
+          : null))
+        if (result !== undefined && result.failures.length > 0) {
+          showFailure(new Error(format(T.linesErrors, { count: result.failures.length })))
+        }
+      }
+
+      // ── rows ──────────────────────────────────────────────────────────────
+      const itemRow = (item, sub) => h('tr', {
+        key: `i:${item.id}`, className: sub ? 'dcs-trashItem dcs-trashItemSub' : 'dcs-trashItem',
+      },
+      h('td', null,
+        h('span', { className: 'dcs-muted' }, sub ? '└─ ' : ''),
+        trashName(item),
+        item.kind === 'projcache' ? h('div', { className: 'dcs-muted' }, T.trashCacheHint) : null),
+      h('td', null, sizeLabel(item)),
+      h('td', null, fmtTime(atOf(item) || undefined)),
+      h('td', { className: 'dcs-mono' }, typeof item.origin === 'string' ? item.origin : ''),
+      h('td', null, h('div', { className: 'dcs-row' },
+        h('button', { className: 'dcs-btn', disabled: busy, onClick: () => { void restoreItems([item]) } }, T.restore),
+        h('button', { className: 'dcs-btn dcs-btnDanger', disabled: busy, onClick: () => { void purgeItems([item]) } }, T.purge))))
+
+      const bodyRows = []
+      for (const group of groups) {
+        const open = !collapsed.has(group.key)
+        bodyRows.push(h('tr', { key: `g:${group.key}`, className: 'dcs-trashGroup' },
+          h('td', { colSpan: 5 },
+            h('div', { className: 'dcs-row' },
+              h('button', {
+                className: 'dcs-btn dcs-btnTiny',
+                title: open ? T.close : T.open,
+                onClick: () => toggleGroup(group.key),
+              }, open ? '▾' : '▸'),
+              h('strong', null, groupLabel(group)),
+              h('span', { className: 'dcs-badge' }, format(T.trashItemsCount, { count: group.items.length })),
+              h('div', { style: { flex: 1 } }),
+              h('button', { className: 'dcs-btn', disabled: busy, onClick: () => { void restoreItems(group.items) } }, T.trashGroupRestore),
+              h('button', { className: 'dcs-btn dcs-btnDanger', disabled: busy, onClick: () => { void purgeItems(group.items) } }, T.trashGroupPurge)),
+            cascadeEvidence(group))))
+        if (!open) continue
+        const subSessions = [...group.subagents.values()].sort((a, b) => b.latest - a.latest)
+        const subItems = new Set()
+        for (const sub of subSessions) for (const item of sub.items) subItems.add(item)
+        for (const item of orderItems(group.items.filter(item => !subItems.has(item)))) {
+          bodyRows.push(itemRow(item, false))
+        }
+        for (const sub of subSessions) {
+          bodyRows.push(h('tr', { key: `s:${group.key}:${sub.sessionId}`, className: 'dcs-trashSubGroup' },
+            h('td', { colSpan: 5 },
+              h('div', { className: 'dcs-row' },
+                h('span', { className: 'dcs-tree' }, '↳'),
+                h('strong', null, subagentLabel(sub)),
+                h('span', { className: 'dcs-badge' }, format(T.trashItemsCount, { count: sub.items.length }))))))
+          for (const item of orderItems(sub.items)) bodyRows.push(itemRow(item, true))
+        }
+      }
+
+      const auditRows = Array.isArray(state.cascadeLog) ? state.cascadeLog.slice(-3).reverse() : []
+      const auditNode = auditRows.length === 0 ? null : h('div', { className: 'dcs-panel' },
+        h('strong', null, T.trashAuditTitle),
+        h('div', { className: 'dcs-list' }, auditRows.map((row, index) => h('div', {
+          key: `${row.at}:${index}`, className: 'dcs-hint',
+        }, format(T.trashCascadeAudit, {
+          time: fmtTime(Date.parse(typeof row.at === 'string' ? row.at : '') || 0),
+          title: typeof row.rootTitle === 'string' && row.rootTitle !== '' ? row.rootTitle : shortId(row.rootSessionId),
+          count: Array.isArray(row.children) ? row.children.length : 0,
+        })))))
+
       return h('div', { className: 'dcs-panel' },
         h('div', { className: 'dcs-desc' }, T.trashDesc),
+        auditNode,
         h('div', { className: 'dcs-row' },
           h('strong', null, T.tabTrash),
           h('button', {
-            className: 'dcs-btn', disabled: busy || grouped.length === 0,
+            className: 'dcs-btn', disabled: busy || groups.length === 0,
             onClick: async () => {
               if (!window.confirm(T.clearTrashConfirm)) return
               await action(() => api('/trash/purge', {}), undefined, { title: T.okTrashCleared })
             },
           }, T.clearTrash)),
-        grouped.length === 0 ? h('div', { className: 'dcs-muted' }, T.trashEmpty)
-          : h('table', { className: 'dcs-table' },
+        groups.length === 0 ? h('div', { className: 'dcs-muted' }, T.trashEmpty)
+          : h('table', { className: 'dcs-table dcs-trashTable' },
             h('thead', null, h('tr', null, h('th', null, T.colTrashItem), h('th', null, T.size), h('th', null, T.colTime), h('th', null, T.origin), h('th', null, T.colActions))),
-            h('tbody', null, grouped.map(({ entry: item, child, children }) => h('tr', { key: `${child ? 'c' : 'p'}:${item.id}` },
-              h('td', { style: child ? { paddingLeft: '22px' } : undefined },
-                child
-                  ? h('span', { className: 'dcs-muted' }, '└ ')
-                  : (children.length > 0
-                    ? h('button', {
-                      className: 'dcs-btn',
-                      style: { padding: '0 6px', minWidth: '22px', marginRight: '6px' },
-                      onClick: () => toggleGroup(item.sessionId),
-                    }, collapsed.has(item.sessionId) ? '▸' : '▾')
-                    : null),
-                trashName(item),
-                child ? null : (children.length > 0
-                  ? h('span', { className: 'dcs-muted' }, format(T.trashWithChildren, { count: children.length }))
-                  : null),
-                item.kind === 'projcache' && child
-                  ? h('div', { className: 'dcs-muted' }, T.trashCacheHint)
-                  : null),
-              h('td', null, sizeOf(item, children)),
-              h('td', null, fmtTime(Date.parse(item.at))),
-              h('td', { className: 'dcs-mono' }, item.origin),
-              h('td', null, h('div', { className: 'dcs-row' },
-                h('button', {
-                  className: 'dcs-btn', disabled: busy,
-                  onClick: async () => {
-                    if (item.kind === 'session-log') {
-                      const result = await action(async () => {
-                        const response = await api('/trash/restore', { id: item.id })
-                        for (const childItem of children) {
-                          try { await api('/trash/restore', { id: childItem.id }) } catch { /* optional child */ }
-                        }
-                        return response.meta ?? response
-                      }, undefined, null)
-                      if (result === undefined) return
-                      try { sessionStorage.setItem(RESTORE_FLAG_KEY, JSON.stringify({ at: Date.now() })) } catch { }
-                      flashAndReload()
-                      return
-                    }
-                    await action(() => api('/trash/restore', { id: item.id }), undefined,
-                      { title: T.okTrashRestored })
-                  },
-                }, T.restore),
-                h('button', {
-                  className: 'dcs-btn dcs-btnDanger', disabled: busy,
-                  onClick: () => action(async () => {
-                    await api('/trash/purge', { id: item.id })
-                    for (const childItem of children) {
-                      try { await api('/trash/purge', { id: childItem.id }) } catch { /* already gone */ }
-                    }
-                  }, undefined, { title: T.okTrashPurged }),
-                }, T.purge))))))))
+            h('tbody', null, bodyRows)))
     }
 
     function BackupTab({ state, action, busy }) {

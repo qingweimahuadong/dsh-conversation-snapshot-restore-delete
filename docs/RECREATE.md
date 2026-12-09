@@ -26,8 +26,8 @@ dsh plugin --profile desktop add https://github.com/<owner>/dsh-conversation-sna
 
 1. **新对话快照**：`session/created` 时立即拍工作目录快照；第一个 `user/message` 再确保一次；快照记录挂在 session 上。
 2. **快照回滚**：还原缺失/被改文件，把快照之后新建的文件移入插件回收站，逐文件 sha256 校验；同时在快照页还原时删除该快照对应的对话（等于回滚这次对话）。
-3. **删除旧对话**：按工具调用痕迹、文件 birth/mtime、跨会话引用，扫出记录目录、新建文件、被改文件、共享文件、附件、定时任务；确认后移入回收站并做残留检查。
-4. **对话回收站**：删除对话/工作区/还原快照移走的文件与会话目录；同一对话的日志、缓存、创建文件、附件归到父项下；还原对话会重新挂回原工作区并自动刷新页面。
+3. **删除旧对话**：按工具调用痕迹、文件 birth/mtime、跨会话引用，扫出记录目录、新建文件、被改文件、共享文件、附件、定时任务；确认后移入回收站并做残留检查。删除主对话时连带删除它的全部子智能体会话（Agent Teams 的 `origin:'subagent'` 会话），确认框写明「将同时删除 N 个子对话」。
+4. **对话回收站**：删除对话/工作区/还原快照移走的文件与会话目录，按对话分组；子智能体对话作为「子对话」挂在主对话分组下面并标注「属于《主对话标题》」；还原对话会重新挂回原工作区并自动刷新页面。
 5. **空对话草稿清理**：切走后约十秒永久删除没有消息的空草稿（可关）；不进回收站。
 6. **整机备份/还原**：备份 `~/.dsh`、所有工作区、可选程序目录；离线 helper 关 DSH、跑 runner、写回文件、自动重启；带 cmd 风格进度窗口。
 7. **UI**：设置页五个标签；会话行「⋯」有删除对话；工作区「⋯」有撤销新对话和彻底删除工作区；结果弹窗 + 提示音；批量删快照。
@@ -54,9 +54,9 @@ lib/jobs.js              内存任务；create() 上挂 step/bump
 lib/walk.js              元数据遍历；compileExcludes；skip 回调
 lib/ledger.js            DSH 归属/归档/置顶/定时任务/配置/目录清单
 lib/snapshot.js          拍快照、还原快照
-lib/sessions.js          listSessions/readEvents/readTitle/sessionDirectories/projectCacheFile/extractTraces
-lib/scan.js              buildDeletionPlan（时间窗、created/modified/shared/delivered/scanned）
-lib/purge.js             purgeSession/undoSession/cleanupSessionRecords/removeEmptyDraft/detachLive
+lib/sessions.js          listSessions/readEvents/readTitle/sessionDirectories/projectCacheFile/extractTraces/descendantsOf/ownershipFor
+lib/scan.js              buildDeletionPlan（时间窗、created/modified/shared/delivered/scanned、cascade 子会话列表）
+lib/purge.js             purgeSession/undoSession/cleanupSessionRecords/removeEmptyDraft/detachLive/purgeDescendants/cleanupDescendants
 lib/residue.js           删除后残留扫描
 lib/backup.js            整机备份、restore plan、WMI 拉 helper
 lib/ai.js                metadata-only 的 AI 建议与失败修复
@@ -85,14 +85,18 @@ restore-progress.ps1     可见进度窗口（UTF-8 BOM），读 restore-progres
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "settings": { ... },
   "workspaces": { "<hash>": { "path": "...", "snapshots": [ ... ] } },
   "sessions": { "<sessionId>": { "snapshotId": "snap-...", "createdAt": 0, "lastActivityAt": 0 } },
   "backups": [ { "id": "bk-...", "name": "...", "createdAt": 0, "dir": "...", "sources": [], "files": 0, "bytesRaw": 0, "bytesStored": 0 } ],
+  "cascadeLog": [ { "at": "ISO", "reason": "delete|rollback", "rootSessionId": "...", "rootTitle": "...", "children": [{ "id": "...", "title": "..." }], "removed": 0, "errors": 0 } ],
   "pendingRestoreReport": null
 }
 ```
+
+- 旧版本是 `version: 1`（没有 `cascadeLog`）。`Store.open()` 必须走一个迁移函数：补 `version: 2`、补 `cascadeLog: []`、把 `workspaces[*].snapshots` 和 `sessions` 规整成对象/数组，保留原有设置、快照、备份、未知字段；只有版本号变化时重写文件一次。不要因为版本陌生就清空数据。
+- `cascadeLog` 只保留最近 100 条，`recordCascade()` 追加；`/state` 返回最近 20 条给回收站页做审计展示。
 
 ### 4.2 settings 默认值
 
@@ -138,10 +142,30 @@ manifest 存 `manifests/<id>.json`；内容 blob 存 `blobs/<hash前2>/<hash>.gz
 ### 4.4 trash meta
 
 ```json
-{ "id":"t-...", "kind":"session-log|projcache|created-file|attachment|restore-created|workspace-folder", "origin":"abs", "at":"ISO", "size":0, "name":"...", "sessionId":"...|null", "workspaceId":"...|可选", "title":"...|可选" }
+{
+  "id": "t-...",
+  "kind": "session-log|projcache|created-file|attachment|restore-created|workspace-folder|repair|deferred",
+  "origin": "abs", "at": "ISO", "size": 0, "name": "...",
+  "sessionId": "...|null",
+  "title": "...|可选",
+  "workspaceId": "...|可选",
+  "isSubagent": true,
+  "parentSessionId": "父会话 id",
+  "parentTitle": "父对话标题",
+  "rootSessionId": "最顶层主对话 id",
+  "rootTitle": "最顶层主对话标题",
+  "cascadeChildren": [{ "id": "...", "title": "..." }],
+  "groupKind": "workspace|可选",
+  "workspaceTitle": "...|可选",
+  "snapshotId": "...|可选"
+}
 ```
 
-`kind` 为 `session-log` 时 `size` 是目录大小，UI 显示 `—`，不要显示 0 B。
+- 归属字段由 `lib/sessions.js` 的 `ownershipFor(ctx, sessionId, {title,parentTitle,sessions})` 计算：主对话 `isSubagent:false`、`rootSessionId === sessionId`；子会话 `isSubagent:true`，`parentTitle` 是直接父对话标题，`rootTitle` 是最顶层主对话标题，`depth` 是层数。
+- `trashAdd` 要按白名单复制这些字段（空字符串不写），并且 `sessionId` 统一改成 `null` 而不是省略。
+- `kind` 为 `session-log` 且属于主对话时，`cascadeChildren` 记录「删这个主对话时一起删掉了哪些子对话」，作为回收站里的留痕；子对话自己的 `session-log` 记录 `isSubagent/parentSessionId/parentTitle`。
+- `kind` 为 `session-log` 时 `size` 是目录大小，UI 显示 `—`，不要显示 0 B。
+- 旧条目可能完全没有 `sessionId/title/isSubagent` 等字段；读取端必须容忍，归到「未知对话」分组，不能崩。
 
 ## 5. Host 依赖与关键 API
 
@@ -154,6 +178,7 @@ manifest 存 `manifests/<id>.json`；内容 blob 存 `blobs/<hash前2>/<hash>.gz
   - 回退 `ctx.sessionPersistence.list()` / `open(id,'read')` + `handle.read()`；
   - **绝对不要自己用 `zstdDecompressSync` 解压 session.v4.jsonl.zstd**。它是多帧，单次解压只得到第一帧（通常只有 header），会得出“所有会话都是空的”错误结论。
 - 活跃判断：`ctx.get('sessions')?.get?.(id) !== undefined`，不要用 `persistence.list()` 里的 `live` 字段（经常是 false）。
+- 子智能体会话：`listSessions` 出来的 header 带 `origin === 'subagent'` 和 `parentSession`（父会话 id）；用 `descendantsOf()` 递归建树，不要读事件正文判断。UI 的 `state.sessions` 也要带 `origin/parentSession/isSubagent`，前端才能把子会话挂在主对话下面。
 - 工作区：`ctx.get('workspaceRegistry')`；有 `archivedSessionIds`、`pinnedSessionIds`、`list()`；workspace 实体有 `attachSession(id)`、`detachSession(id)`；`attachSession` 要求 session header 的 cwd 与 workspace.path 完全一致（realpath 后）。
 - 定时任务：`ctx.get('schedule')`，`list({active:false, limit:500})`；**limit 最大 500**，写 5000 会报 `limit must be 1-500`。
 - LLM：`ctx.llm.stream()`；只发元数据，不建会话、不落盘、日志不存回复文本。
@@ -206,16 +231,21 @@ phases：`walk` → `plan` → `write` → `verify`。
 
 ```js
 const restoreReport = await restoreSnapshot(ctx, store, jobs, snapshotId, { deleteCreated: true })
-let title = ''
-try { title = await readTitle(ctx, sessionId) } catch {}
-const cleanup = await cleanupSessionRecords(ctx, store, jobs, sessionId)
+let title = ''; try { title = await readTitle(ctx, sessionId) } catch {}
+const descendants = await listDescendantSessions(ctx, sessionId)   // origin==='subagent' 的后代，递归
+const cleanup = await cleanupSessionRecords(ctx, store, jobs, sessionId, {
+  cascadeChildren: descendants.map(row => ({ id: row.id, title: '' })),
+})
+const cascade = await cleanupDescendants(ctx, store, jobs, sessionId, title)   // 子会话记录一并清掉
 await store.patchSnapshot(snapshotId, { undoneAt: Date.now(), ...(title ? { title } : {}) })
 if (store.settings.autoDeleteSnapshotAfterRestore) await store.removeSnapshot(snapshotId)
-return { restore: restoreReport, cleanup }
+return { restore: restoreReport, cleanup, cascade }
 ```
 
 - `cleanupSessionRecords` 必须在删文件之前读标题，删除后标题就取不到了。
-- 返回 counts 时把 `restore.errors.length + cleanup.errors.length` 合并；`verified` 用 restore 的。
+- `restore-created` 回收站条目要用 `ownershipFor` 带上归属（`sessionId/title/isSubagent/...`）和 `snapshotId`，这样回滚移走的文件会挂在对应对话分组下。
+- `cleanupDescendants` 只清子会话的**记录**（会话目录、投影缓存、workspace detach）：它们写出的文件已经被本次快照回滚当成 extras 一起移进回收站了，不要重复处理，也不要因此去删子会话的附件。
+- 返回 counts 时把 `restore.errors.length + cleanup.errors.length + cascade.errors` 合并；`verified` 用 restore 的；`cascade: {count, errors, children}` 给 UI 显示「一并删除了 N 个子对话」。
 - 快照记录保留（默认），UI 显示“已撤销”。
 
 ## 8. 删除计划与执行
@@ -257,6 +287,20 @@ phases：`detach` → `records` → `files` → `attachments` → `verify`。
 - verify：`residueScan`；返回 `{ok, removed, errors, residue, counts}`；`ctx.emit('api-session/removed', sessionId)`。
 - 删除是可恢复的：所有东西进插件回收站，默认 7 天清理。
 
+### 8.5 级联删除子智能体对话（`purgeDescendants`）
+
+Agent Teams 的子会话在会话头里是 `origin: 'subagent'` + `parentSession: <父会话 id>`，`lib/sessions.js` 用 `descendantsOf(sessions, rootId)` 递归建树（带 seen 集合防环，按 `createdAt` 升序，附 `depth`）。删除主对话时**必须级联**：
+
+`POST /delete/execute`：
+
+1. `buildDeletionPlan(ctx, store, sessionId)`：plan 增加 `session.origin/session.parentSession`、`cascade: {count, children: [{id,title,createdAt,parentSession,depth}]}`；共享文件/共享附件的探测要把**本对话树**（主对话 + 全部后代）排除在外，否则同一棵对话树内部共享的文件会被永远判成“别的对话在用”。扫描子会话本身时用 `options.treeIds` 传入整棵树。
+2. `purgeSession` 删主对话（记录、文件、附件、定时任务），主对话的 `session-log` meta 带上 `cascadeChildren` 留痕。
+3. `purgeDescendants(ctx, store, jobs, rootSessionId, {rootTitle, timeWindowScan})`：对每个后代重新列会话、按 `createdAt` 倒序逐个 `buildDeletionPlan(child, {treeIds, cascadeChildren:false})` + `purgeSession`，`files` 用该子会话的 `files.created`，`attachments/schedules` 打开；每个 `trashAdd` 用 `ownershipFor(child)` 的 owner 覆盖，所以子会话的目录/缓存/附件/文件在回收站里都是「子对话《…》 · 属于《主对话》」。单个子会话失败只记 errors，不中断其他子会话。
+4. 审计：`store.recordCascade({reason:'delete', rootSessionId, rootTitle, children, removed, errors})` 写 `index.cascadeLog`，同时 `plugin.log` 写一行 `cascade delete <rootId>: children=N ...`。
+5. 返回 `{...purgeResult, cascade:{count,removed,errors,children}}`；UI 在确认框写「将同时删除 N 个子对话」、结果框写「一并删除了 N 个子对话」。
+
+删除工作区时逐个会话处理，子会话本来也在列表里；工作区菜单「撤销新对话」走 `undoSession`，级联由第 7.2 节负责。不要让同一个会话被删两次（父对话先级联、后面循环又轮到它）：`undoSession` 返回的 `cascade.children` 要加进 handled 集合跳过。
+
 ## 9. 对话回收站
 
 ### 9.1 路由
@@ -272,17 +316,19 @@ phases：`detach` → `records` → `files` → `attachments` → `verify`。
 - 否则用 `listSessions` 找 session.cwd，找 `samePath(workspace.path, cwd)` 的 workspace；
 - 调用 `workspace.attachSession(sessionId)`；失败返回 null（对话留在未分组）。
 
-### 9.2 UI 规则
+### 9.2 UI 规则（按对话分组）
 
-- 父项 = `kind === 'session-log'` 且有 sessionId；子项 = 同 sessionId 的 `projcache`、`created-file`、`attachment`；其他无父项条目作为普通行。
-- 父项可展开/收起；显示 `▾/▸` 和“（还有 N 项）”；子项缩进 + `└`。
-- 父项名称：`已删除的对话「标题」`，没有标题 `已删除的对话（短 id）`。
-- 子项名称：`对话缓存「标题」`、`对话创建的文件：xxx`、`对话附件（hash）`。
-- 父项大小 = 子项 size 之和；纯目录（session-log）没有子项时显示 `—`。
-- 父项「还原」：先还原 session-log，再逐个尝试还原子项（失败可忽略），然后写 sessionStorage 标记、白闪 140ms、`location.reload()`。
-- 父项「彻底删除」：连同所有子项一起 purge。
-- 子项操作只处理自己。
-- 重载后读 `sessionStorage` 标记，弹“已还原对话，列表已刷新”。
+回收站表格不是平铺的，按「对话分组头 + 其下条目」渲染：
+
+- **分组键**：有 `sessionId` 的条目按 `rootSessionId || sessionId` 归组；`isSubagent !== true` 的条目归自己的会话；`isSubagent === true` 的条目归 `rootSessionId`（没有则 `parentSessionId`）那棵主对话树。`groupKind === 'workspace'` 的条目（删除工作区移走的整个工作区文件夹）单独归「工作区《标题》」组。其余没有 `sessionId` 的条目（旧版本数据、`deferred`/`repair`）归到最后一组「未知对话」。
+- **分组顺序**：对话组（按组内最新 `at` 倒序）→ 工作区组 → 未知组。
+- **组头行**（`<tr class="dcs-trashGroup"><td colspan=5>`）：`▾/▸` 展开按钮、`已删除的对话《标题》`（无标题用 `（短 id）`）、`N 项`徽章、整组「还原整组」/「彻底删除整组」按钮；如果组内主对话的 `session-log` 带 `cascadeChildren`，下面加一行小字「删除这个对话时，一并删除了 N 个子对话（标题…）」。
+- **主对话自己的条目**排在组头下面：`session-log` → `projcache` → 文件/附件，名称沿用 `已删除的对话「标题」`、`对话缓存「标题」`、`对话创建的文件：xxx`、`对话附件（hash）`、`还原时移走的文件：xxx`、`工作区文件夹：xxx`；每行仍有自己的还原/彻底删除按钮。
+- **子对话小组**：组内按 `sessionId` 再分小组（`<tr class="dcs-trashSubGroup">`），标题 `↳ 子对话《子标题》 · 属于《主对话标题》`（只有 `parentTitle` 没有主记录时写 `（主对话不在回收站）`）；子条目缩进 34px、前缀 `└─`，`projcache` 保留「同一次对话的缓存，还原时会一起恢复」的提示。子对话小组不单独提供整组按钮，祖组的「还原整组/彻底删除整组」会一起处理。
+- **整组还原**：先还原全部 `session-log`（主对话在前、子对话在后），再还原 `projcache` 和文件/附件；单项失败计数但不中断。只要还原了**非子会话**的 `session-log`，就写 sessionStorage 标记、白闪 140ms、`location.reload()`，重载后弹「已还原对话，列表已刷新」；只还原子对话或文件时弹结果框，不刷新页面。
+- **整组彻底删除**：确认框写明「彻底删除这一组共 N 项？删除后不能恢复。」，逐项 `/trash/purge`，失败计数。
+- **审计展示**：回收站页顶部列出 `/state` 返回的 `cascadeLog` 最近 3 条：「最近级联：{时间} 删除《标题》时一并删除了 N 个子对话」。
+- 旧条目没有归属字段时归「未知对话」组，仍可单独还原/彻底删除；解析 `meta.json` 失败（返回 null）的条目直接跳过，不能崩。
 - 删除快照**不进**回收站；快照删除永久，确认框要写清楚。
 
 ## 10. 空对话草稿
@@ -395,22 +441,22 @@ function hasSessionContent(events) {
 
 ### 12.3 删除对话 tab
 
-- 下拉列出所有持久化会话（包括侧栏没显示的）；标签：
-  - 未命名：“未命名对话（短 id）”
-  - 小会话：“· 空对话”
-  - 无工作区：“· 未分组”
-  - 归档/打开中标记
-- 扫描 → 计划（文件 checkbox、attachments/schedules 开关）→ 输入 DELETE → 执行 → 残留检查 → 结果框 + 音频。
-- 会话行「⋯」菜单加「删除对话…」，同样走扫描/确认。
+- 下拉列出所有持久化会话（包括侧栏没显示的），但子会话**不能**平铺：
+  - 先按父/子关系建树（`origin === 'subagent'` + `parentSession`），主对话按 `createdAt` 倒序在前；主对话行文字后面加 `· N 个子对话`（N 是全部后代数）。
+  - 每个主对话选项后面紧跟它的子会话选项，文本是 `　└─ 子对话：<会话标签>`（全角空格按层缩进，多层用 `　　└─`），父对话已不在列表的子会话放进 `<optgroup label="孤立子对话（原父对话已不在列表）">`，选项文字追加「原父对话已不在列表」。
+  - 选中子会话时，下拉下面用一行 hint 说明「这是子智能体对话，跟随主对话「…」」或「它的主对话已不在列表」。
+- 标签规则：未命名写“未命名对话（短 id）”；小会话 `· 空对话`；无工作区 `· 未分组`；归档/打开中标记。
+- 扫描 → 计划（文件 checkbox、attachments/schedules 开关）。计划里额外展示「跟随本对话的子对话」列表（`plan.cascade.children`），写「将同时删除 N 个子对话（它们跟随本对话）」；执行按钮要求输入 `DELETE`，点击后再弹一次确认框，正文包含同样的级联提示；结果框报告「一并删除了 N 个子对话」。
+- 会话行「⋯」菜单加「删除对话…」，同样走扫描/确认；弹窗里在扫描完成后把顶部警告改成 `deleteDialogWarn + 将同时删除 N 个子对话：<标题列表>`，并在计划里列出子对话。
 - 工作区菜单：撤销新对话（order 120）、彻底删除工作区…（order 900）。
-- 快捷键：`Mod+Alt+Z` 撤销新对话（不要占用 Ctrl+Z，文本撤销优先）。
+- 快捷键：`Mod+Alt+Z` 撤销新对话（不要占用 Ctrl+Z，文本撤销优先）。撤销确认框要显示「将同时删除 N 个子对话」（先 GET `/state`，用 snapshot.sessionId 在会话树里数后代；工作区撤销按 workspacePath 找最新未撤销快照）。
 
 ### 12.4 回收站 tab
 
-- 顶部说明：删除对话/工作区/还原快照移走的文件、会话记录、投影缓存；删除快照不进这里。
-- 层级/子项/还原/删除规则见第 9 节。
+- 顶部说明：删除对话/工作区/还原快照移走的文件、会话记录、投影缓存，按对话分组；删除快照不进这里。
+- 分组/子对话小组/整组还原/整组删除/审计展示的规则见第 9.2 节。
 - 还原对话后自动刷新页面（白闪 + reload），重载后 toast；不要只刷新插件状态。
-- 同一对话的缓存要随对话一起还原：只点对话父项的还原就够。
+- 同一对话的缓存、子对话的记录和文件都要随主分组一起还原：点组头的「还原整组」就够。
 
 ### 12.5 备份 tab
 
@@ -480,17 +526,31 @@ function hasSessionContent(events) {
 
 helper 只用 ASCII；进度脚本含中文时必须保存为 UTF-8 **带 BOM**，否则 Windows PowerShell 5.1 会按 ANSI 读，中文乱码/解析错。
 
+### 13.11 子智能体对话（Agent Teams）
+
+- 子会话靠会话头 `origin === 'subagent'` + `parentSession` 识别，别去读事件正文判断；递归时要防环。
+- 删除下拉里子会话必须缩进挂在主对话下面，不能和主对话平级出现；父对话不在列表时要有「孤立子对话」分组兜底。
+- 删除主对话/回滚快照必须级联子会话，否则子会话会变成列表里看不见、但磁盘上还在的残留。
+- 共享文件/共享附件判断必须排除整棵对话树，否则树内共享会让文件永远被判成“其他对话在用”，残留检查永远不干净。扫描子会话时用 `treeIds` 把整棵树传进去。
+- 级联删每个子会话时用 `ownershipFor(child)` 的 owner 覆盖 `trashAdd` meta，否则子会话的条目会被挂到主对话或未知分组。
+- `cleanupDescendants`（回滚用）只清记录；不要再去删文件/附件，回滚时文件已经由 `restore-created` 移进回收站。
+- 子会话没有快照，`undoSession` 不要给它们找快照；父对话先被删除后，子会话的 `parentTitle/rootTitle` 用内存里的父标题兜底（`ownershipFor` 的 `parentTitle` 选项），不要等重新 `readTitle`。
+- 工作区删除/撤销时注意同一个会话别删两次：父对话走过的级联要把子会话 add 进 handled 集合。
+
 ## 14. 验收清单
 
 1. 安装后设置页出现「对话清理」，五个 tab 正常。
 2. 新建对话 → 发一条消息 → 快照 tab 出现 `开启「标题」新对话前的快照`。
 3. 在对话里写一个文件 → 快照页还原 → 对话从侧栏消失，文件恢复/新建文件进回收站。
-4. 删除一个旧对话 → 回收站出现父项 + 子项；还原父项 → 对话回到原工作区（不是未分组）+ 页面自动刷新。
+4. 删除一个旧对话 → 回收站出现对话分组头 + 其下条目；还原分组 → 对话回到原工作区（不是未分组）+ 页面自动刷新。
 5. 批量勾选两份快照删除 → 成功计数正确。
 6. 新建空对话不发消息 → 切走 → 约 10 秒后自动消失；设置关掉后不删；回收站不新增条目。
 7. 创建备份 → 改文件 → 还原 → 进度窗口出现、DSH 自动关闭/重启、凭据仍有效、插件目录仍在、文件恢复。
 8. 全程无消息正文出现在响应/日志；无 agent 工具注册。
-9. `test/core.test.mjs`（7 项）和 `test/host-smoke.test.mjs`（5 项）通过。
+9. `test/core.test.mjs`（16 项）和 `test/host-smoke.test.mjs`（6 项）通过。
+10. 开启 Agent Teams 产生子会话 → 删除对话页：子会话缩进挂在主对话下、主对话行有「N 个子对话」；父对话不在列表时进「孤立子对话」分组。
+11. 回滚/彻底删除主对话 → 确认框显示「将同时删除 N 个子对话」；执行后子会话消失；回收站里主对话记录出现「一并删除了 N 个子对话」，子对话条目标注「子对话《…》 · 属于《主对话》」，整组还原后记录回来。
+12. 用旧版 `index.json` 和缺归属字段的旧 trash 条目启动 → 不崩，旧条目归「未知对话」组，可单独还原/彻底删除。
 
 ## 15. 已知限制
 
@@ -498,7 +558,9 @@ helper 只用 ASCII；进度脚本含中文时必须保存为 UTF-8 **带 BOM**�
 - 没有快照的对话，被改过的老文件无法原样还原。
 - 整机备份还原需要重启 DSH；备份早于插件安装时，profile 里的插件登记可能被还原掉，重装即可；还原不会删除/覆盖插件目录。
 - 还原期间手动打开 DSH 会造成文件占用，部分文件无法写回。
-- 旧快照/旧回收站条目可能缺少标题/workspaceId；能按 cwd 或现有会话标题回退，但没有来源时只能显示短 id。
+- 旧快照/旧回收站条目可能缺少标题/workspaceId/归属字段；能按 cwd 或现有会话标题回退，但没有来源时只能显示短 id 或归「未知对话」组。
+- 子智能体对话没有独立快照；回滚主对话靠主对话的快照恢复文件，子会话的附件在回滚时不额外删除（沿用旧行为）。
+- 级联删除的文件范围仅限子会话工具痕迹里、时间窗内新建、仍存在且位于其 cwd 内的文件；与对话树之外其他对话共享的文件会保留。
 
 ---
 

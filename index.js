@@ -14,7 +14,9 @@ import { Store, settingsForClient } from './lib/store.js'
 import { Jobs, CancelledError } from './lib/jobs.js'
 import { captureSnapshot, restoreSnapshot, latestUndoableSnapshot } from './lib/snapshot.js'
 import { buildDeletionPlan } from './lib/scan.js'
-import { purgeSession, removeEmptyDraft, undoSession } from './lib/purge.js'
+import {
+  purgeDescendants, purgeSession, removeEmptyDraft, undoSession,
+} from './lib/purge.js'
 import { listSessions, readTitle, readEvents } from './lib/sessions.js'
 import { createBackup, deleteBackup, listBackups, startRestore, takeRestoreResult } from './lib/backup.js'
 import { suggestSelections, repairItem } from './lib/ai.js'
@@ -254,6 +256,9 @@ class Runtime {
         workspacePath: workspacePaths.get(session.id) ?? '',
         createdAt: session.createdAt,
         sizeBytes: session.sizeBytes,
+        origin: session.origin ?? null,
+        parentSession: session.parentSession ?? null,
+        isSubagent: session.origin === 'subagent',
         live: this.ctx.get('sessions')?.get?.(session.id) !== undefined,
         archived: archived.includes(session.id),
         pinned: pinned.includes(session.id),
@@ -293,6 +298,9 @@ class Runtime {
       sessions,
       snapshots: this.snapshotsForUi(),
       trash: await this.store.trashList(),
+      cascadeLog: Array.isArray(this.store.index.cascadeLog)
+        ? this.store.index.cascadeLog.slice(-20)
+        : [],
       backups: listBackups(this.store).slice(0, 100),
       jobs: this.jobs.list().slice(0, 20),
       lastRestore: this.lastRestore,
@@ -390,17 +398,23 @@ class Runtime {
     ])
     const requested = Array.isArray(body?.files) ? body.files.filter(path => allowed.has(path)) : []
     const hasSnapshot = this.store.index.sessions[sessionId]?.snapshotId !== undefined
-    return purgeSession(this.ctx, this.store, this.jobs, plan, {
+    const result = await purgeSession(this.ctx, this.store, this.jobs, plan, {
       files: requested,
       attachments: body?.attachments !== false,
       schedules: body?.schedules !== false,
-    }).then(async result => {
-      if (hasSnapshot && body?.deleteSnapshot === true) {
-        const id = this.store.index.sessions[sessionId]?.snapshotId
-        if (typeof id === 'string') await this.store.removeSnapshot(id)
-      }
-      return result
     })
+    // Explicit cascade: every subagent conversation opened by this one is
+    // deleted with it (records, caches, attachments, files it created).
+    const cascade = await purgeDescendants(this.ctx, this.store, this.jobs, sessionId, {
+      rootTitle: plan.session.title,
+      timeWindowScan: this.store.settings.timeWindowScan,
+    })
+    if (result.counts !== undefined) result.counts.children = cascade.count
+    if (hasSnapshot && body?.deleteSnapshot === true) {
+      const id = this.store.index.sessions[sessionId]?.snapshotId
+      if (typeof id === 'string') await this.store.removeSnapshot(id)
+    }
+    return { ...result, cascade }
   }
 
   async deleteWorkspace(body) {
@@ -418,13 +432,21 @@ class Runtime {
 
     const job = this.jobs.create('workspace-delete', ['sessions', 'workspace', 'verify'], { workspaceId })
     const report = { sessions: [], errors: [] }
+    const handled = new Set()
     try {
       this.jobs.begin(job, 'sessions', sessions.length)
       for (const session of sessions) {
+        if (handled.has(session.id)) continue
         try {
           const snapshot = this.store.index.sessions[session.id]?.snapshotId
           if (body?.rollbackFirst === true && typeof snapshot === 'string') {
-            await undoSession(this.ctx, this.store, this.jobs, snapshot)
+            const undone = await undoSession(this.ctx, this.store, this.jobs, snapshot)
+            report.sessions.push({ id: session.id, ok: true })
+            for (const child of undone.cascade?.children ?? []) {
+              if (typeof child?.id !== 'string' || handled.has(child.id)) continue
+              handled.add(child.id)
+              report.sessions.push({ id: child.id, ok: child.ok !== false, cascade: true })
+            }
           } else {
             const plan = await buildDeletionPlan(this.ctx, this.store, session.id, { timeWindowScan: false })
             await purgeSession(this.ctx, this.store, this.jobs, plan, {
@@ -432,8 +454,9 @@ class Runtime {
               attachments: true,
               schedules: true,
             })
+            report.sessions.push({ id: session.id, ok: true })
           }
-          report.sessions.push({ id: session.id, ok: true })
+          handled.add(session.id)
         } catch (error) {
           report.errors.push({ id: session.id, message: errorMessage(error) })
         }
@@ -444,7 +467,14 @@ class Runtime {
       if (typeof registry?.delete === 'function') await registry.delete(workspaceId)
       if (body?.removeFolder === true && typeof workspace.path === 'string' && existsSync(workspace.path)) {
         try {
-          await this.store.trashAdd(workspace.path, 'workspace-folder', { name: `workspace-${workspaceId}` })
+          const label = [workspace.displayTitle, workspace.title, workspace.path.split(/[\\/]/).filter(Boolean).pop()]
+            .find(value => typeof value === 'string' && value.trim() !== '')
+          await this.store.trashAdd(workspace.path, 'workspace-folder', {
+            name: `workspace-${workspaceId}`,
+            workspaceId,
+            groupKind: 'workspace',
+            workspaceTitle: String(label ?? workspace.path).trim().slice(0, 120),
+          })
           report.folderMoved = true
         } catch (error) {
           report.errors.push({ id: 'folder', message: errorMessage(error) })
@@ -682,6 +712,7 @@ export function apply(ctx) {
       if (body?.deleteSession === true) {
         const undone = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId)
         const restore = undone.restore
+        const cascade = undone.cascade ?? { count: 0, children: [], errors: 0 }
         return {
           ok: true,
           sessionDeleted: true,
@@ -689,12 +720,18 @@ export function apply(ctx) {
             restored: restore.restored.length,
             deleted: restore.deleted.length,
             mismatched: restore.mismatched.length,
-            errors: restore.errors.length + (undone.cleanup?.errors?.length ?? 0),
+            errors: restore.errors.length + (undone.cleanup?.errors?.length ?? 0) + (cascade.errors ?? 0),
+            children: cascade.count ?? 0,
           },
           verified: restore.verified,
           cleanup: {
             removed: undone.cleanup?.removed?.length ?? 0,
             errors: undone.cleanup?.errors?.length ?? 0,
+          },
+          cascade: {
+            count: cascade.count ?? 0,
+            errors: cascade.errors ?? 0,
+            children: Array.isArray(cascade.children) ? cascade.children : [],
           },
         }
       }
@@ -720,20 +757,34 @@ export function apply(ctx) {
         if (body?.confirmed !== true) throw new Error('缺少确认')
         if (runtime.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
         const report = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId)
+        const cascade = report.cascade ?? { count: 0, children: [], errors: 0 }
         return { ok: true, restore: {
           restored: report.restore.restored.length,
           deleted: report.restore.deleted.length,
           mismatched: report.restore.mismatched.length,
+          errors: report.restore.errors.length + (cascade.errors ?? 0),
+          children: cascade.count ?? 0,
+        }, cascade: {
+          count: cascade.count ?? 0,
+          errors: cascade.errors ?? 0,
+          children: Array.isArray(cascade.children) ? cascade.children : [],
         } }
       }
       const workspacePath = String(body?.workspacePath ?? '')
       if (workspacePath === '') throw new Error('缺少工作区路径')
       if (body?.confirmed !== true) throw new Error('缺少确认')
       const report = await runtime.undoWorkspace(workspacePath)
+      const cascade = report.cascade ?? { count: 0, children: [], errors: 0 }
       return { ok: true, restore: {
         restored: report.restore.restored.length,
         deleted: report.restore.deleted.length,
         mismatched: report.restore.mismatched.length,
+        errors: report.restore.errors.length + (cascade.errors ?? 0),
+        children: cascade.count ?? 0,
+      }, cascade: {
+        count: cascade.count ?? 0,
+        errors: cascade.errors ?? 0,
+        children: Array.isArray(cascade.children) ? cascade.children : [],
       } }
     })],
     ['/delete/scan', jsonRoute(async (req, body) => {
@@ -758,7 +809,7 @@ export function apply(ctx) {
       if (id === '') throw new Error('缺少条目 id')
       const meta = await runtime.store.trashRestore(id)
       let attached = null
-      if (meta?.kind === 'session-log' && typeof meta.sessionId === 'string') {
+      if (meta?.kind === 'session-log' && meta?.isSubagent !== true && typeof meta.sessionId === 'string') {
         attached = await runtime.reattachSession(meta.sessionId,
           typeof meta.workspaceId === 'string' ? meta.workspaceId : '')
       }

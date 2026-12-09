@@ -9,6 +9,8 @@ const home = await mkdtemp(join(tmpdir(), 'dsh-cs-host-'))
 process.env.DSH_HOME = home
 await mkdir(join(home, 'storages'), { recursive: true })
 await mkdir(join(home, 'storages', 'session_projcache', 'sessions'), { recursive: true })
+await mkdir(join(home, 'sessions', '--demo--', 'session-1'), { recursive: true })
+await mkdir(join(home, 'sessions', '--demo--', 'session-subagent'), { recursive: true })
 await writeFile(join(home, 'storages', 'workspace.json'), JSON.stringify({
   unit: { name: 'workspace', version: 2 },
   global: { workspaceIds: ['w1'], archivedSessionIds: [], pinnedSessionIds: [] },
@@ -17,6 +19,10 @@ await writeFile(join(home, 'storages', 'workspace.json'), JSON.stringify({
 await writeFile(join(home, 'storages', 'session_projcache', 'sessions', 'session-1.json'), JSON.stringify({
   version: 7,
   record: { rows: { title: { val: 'Demo conversation' } } },
+}))
+await writeFile(join(home, 'storages', 'session_projcache', 'sessions', 'session-subagent.json'), JSON.stringify({
+  version: 7,
+  record: { rows: { title: { val: 'Subagent conversation' } } },
 }))
 
 const { apply } = await import('../index.js')
@@ -32,6 +38,16 @@ const sessions = [{
   header: { id: 'session-1', cwd: 'C:\\demo', createdAt: Date.now() - 86400000 },
   sizeBytes: 123,
   location: { path: join(home, 'sessions', '--demo--', 'session-1', 'session.v4.jsonl.zstd') },
+}, {
+  header: {
+    id: 'session-subagent',
+    cwd: 'C:\\demo',
+    createdAt: Date.now() - 43200000,
+    origin: 'subagent',
+    parentSession: 'session-1',
+  },
+  sizeBytes: 64,
+  location: { path: join(home, 'sessions', '--demo--', 'session-subagent', 'session.v4.jsonl.zstd') },
 }]
 const ctx = {
   get(name) {
@@ -94,8 +110,16 @@ test('state lists sessions and snapshots without event text', async () => {
   const result = await request('GET', '/conversation-snapshot/state')
   assert.equal(result.status, 200)
   assert.equal(result.body.ok, true)
-  assert.equal(result.body.sessions.length, 1)
-  assert.equal(result.body.sessions[0].id, 'session-1')
+  assert.equal(result.body.sessions.length, 2)
+  const main = result.body.sessions.find(row => row.id === 'session-1')
+  assert.ok(main !== undefined)
+  assert.equal(main.isSubagent, false)
+  assert.equal(main.parentSession, null)
+  const subagent = result.body.sessions.find(row => row.id === 'session-subagent')
+  assert.ok(subagent !== undefined)
+  assert.equal(subagent.origin, 'subagent')
+  assert.equal(subagent.parentSession, 'session-1')
+  assert.equal(subagent.isSubagent, true)
   assert.equal(JSON.stringify(result.body).includes('user/message'), false)
 })
 
@@ -118,4 +142,37 @@ test('POST without the marker header is rejected', async () => {
 test('cross-site request is rejected', async () => {
   const result = await request('GET', '/conversation-snapshot/state', undefined, { 'sec-fetch-site': 'cross-site' })
   assert.equal(result.status, 403)
+})
+
+test('deleting a conversation cascades its subagent conversations into the trash', async () => {
+  const deleted = await request('POST', '/conversation-snapshot/delete/execute', {
+    sessionId: 'session-1',
+    confirmed: true,
+    files: [],
+    attachments: true,
+    schedules: true,
+  }, { 'x-dsh-conversation-snapshot': '1' })
+  assert.equal(deleted.status, 200)
+  assert.equal(deleted.body.ok, true)
+  assert.equal(deleted.body.result.cascade.count, 1)
+  assert.equal(deleted.body.result.cascade.children[0].id, 'session-subagent')
+  assert.equal(deleted.body.result.counts.children, 1)
+
+  const state = await request('GET', '/conversation-snapshot/state')
+  const entries = state.body.trash ?? []
+  const mainLog = entries.find(row => row.kind === 'session-log' && row.sessionId === 'session-1')
+  assert.ok(mainLog !== undefined)
+  assert.equal(mainLog.isSubagent, undefined)
+  assert.equal(mainLog.cascadeChildren.length, 1)
+  assert.equal(mainLog.cascadeChildren[0].id, 'session-subagent')
+  const subLog = entries.find(row => row.kind === 'session-log' && row.sessionId === 'session-subagent')
+  assert.ok(subLog !== undefined)
+  assert.equal(subLog.isSubagent, true)
+  assert.equal(subLog.parentSessionId, 'session-1')
+  assert.equal(subLog.parentTitle, 'Demo conversation')
+  assert.equal(subLog.rootSessionId, 'session-1')
+  const audit = state.body.cascadeLog.at(-1)
+  assert.equal(audit.reason, 'delete')
+  assert.equal(audit.rootSessionId, 'session-1')
+  assert.equal(audit.children.length, 1)
 })

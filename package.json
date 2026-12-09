@@ -1,6 +1,6 @@
 {
   "name": "dsh-conversation-snapshot-restore-delete",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Conversation snapshots, one-click rollback, clean deletion and full DSH backups: snapshot every new conversation, roll it back together with its files, delete old conversations without residue, and restore the whole DSH to a backup point. 对话快照、一键回滚、彻底删除与整机备份：每个新对话自动快照，可连对话带文件一起回滚；旧对话可连记录和附件删干净；整份 DSH 可备份还原。",
   "type": "module",
   "license": "MIT",
