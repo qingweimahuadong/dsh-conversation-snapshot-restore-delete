@@ -291,21 +291,13 @@ class Runtime {
   async state() {
     const settings = settingsForClient(this.store.settings)
     const sessions = await this.sessionsForUi()
-    const trash = await this.store.trashPage()
     return {
       ok: true,
       version: '0.1.0',
       settings,
       sessions,
       snapshots: this.snapshotsForUi(),
-      trash: trash.rows,
-      trashMeta: {
-        total: trash.total,
-        shown: trash.rows.length,
-        truncated: trash.truncated,
-        bytes: trash.bytes,
-        signature: trash.signature,
-      },
+      trash: await this.store.trashList(),
       cascadeLog: Array.isArray(this.store.index.cascadeLog)
         ? this.store.index.cascadeLog.slice(-20)
         : [],
@@ -319,7 +311,7 @@ class Runtime {
   }
 
   /** Undo the newest conversation of a workspace (context-menu action). */
-  async undoWorkspace(workspacePath, options = {}) {
+  async undoWorkspace(workspacePath) {
     const workspace = typeof workspacePath === 'string' ? workspacePath : ''
     const snapshot = latestUndoableSnapshot(this.store, workspace)
     if (snapshot === null) throw new Error('没有可撤销的新对话')
@@ -328,7 +320,7 @@ class Runtime {
     if (session !== undefined && await this.isLive(snapshot.sessionId)) {
       await this.ensureStopped(snapshot.sessionId)
     }
-    return undoSession(this.ctx, this.store, this.jobs, snapshot.id, options)
+    return undoSession(this.ctx, this.store, this.jobs, snapshot.id)
   }
 
   /** Items the AI repair deferred to the next start. */
@@ -610,8 +602,7 @@ class Runtime {
     const source = body?.settings ?? body ?? {}
     const keys = [
       'enabled', 'excludes', 'includeAll', 'maxFileBytes', 'maxWorkspaceBytes', 'keepSnapshots',
-      'keepDays', 'emptyHours', 'autoDeleteEmptyDrafts', 'trashDays', 'autoDeleteSnapshotAfterRestore',
-      'restoreMaxDelete', 'restoreMaxDeleteBytes', 'aiSuggest',
+      'keepDays', 'emptyHours', 'autoDeleteEmptyDrafts', 'trashDays', 'autoDeleteSnapshotAfterRestore', 'aiSuggest',
       'aiRepair', 'hideTitles', 'timeWindowScan', 'aiProvider', 'aiModel', 'backupRoot',
       'includeCredentials',
     ]
@@ -642,9 +633,7 @@ class Runtime {
         if (events.length === 0 || hasSessionContent(events)) continue
         if (this.jobs.runningCount() > 0) return
         try {
-          // An empty draft created nothing worth deleting: restore files but
-          // never move workspace files to trash from a background sweep.
-          await undoSession(this.ctx, this.store, this.jobs, record.snapshotId, { deleteCreated: false })
+          await undoSession(this.ctx, this.store, this.jobs, record.snapshotId)
           await this.store.log(`auto-clean empty session ${session.id}`)
         } catch (error) {
           await this.store.log(`auto-clean failed ${session.id}: ${errorMessage(error)}`)
@@ -683,12 +672,7 @@ function jsonRoute(handler) {
         if (!res.headersSent) sendJson(res, 200, result ?? { ok: true })
       } catch (error) {
         if (!res.headersSent) {
-          sendJson(res, 400, {
-            ok: false,
-            error: errorMessage(error),
-            code: error?.code ?? null,
-            ...(error?.details === undefined ? {} : { details: error.details }),
-          })
+          sendJson(res, 400, { ok: false, error: errorMessage(error), code: error?.code ?? null })
         } else {
           res.end()
         }
@@ -720,37 +704,13 @@ export function apply(ctx) {
       if (record === null) throw new Error('无法为这个会话创建快照')
       return { ok: true, snapshotId: record.id }
     })],
-    ['/snapshot/preview', jsonRoute(async (req, body) => {
-      const snapshotId = String(body?.snapshotId ?? '')
-      if (snapshotId === '') throw new Error('缺少快照 id')
-      if (runtime.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
-      // Reads only: nothing is restored and nothing is deleted. The UI shows
-      // this summary and asks for an explicit opt-in before a real rollback.
-      const preview = await restoreSnapshot(runtime.ctx, runtime.store, runtime.jobs, snapshotId, {
-        previewOnly: true,
-      })
-      return {
-        ok: true,
-        preview: {
-          snapshotId: preview.snapshotId,
-          sessionId: preview.sessionId,
-          restoreCount: preview.restoreCount,
-          created: preview.created,
-          protected: preview.created?.protected ?? 0,
-          ms: preview.ms,
-        },
-      }
-    })],
     ['/snapshot/restore', jsonRoute(async (req, body) => {
       const snapshotId = String(body?.snapshotId ?? '')
       if (snapshotId === '') throw new Error('缺少快照 id')
       if (body?.confirmed !== true) throw new Error('缺少确认')
       if (runtime.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
-      // `deleteCreated` is only true when the user ticked the explicit option
-      // after reading the preview; the default rollback keeps new files.
-      const deleteCreated = body?.deleteCreated === true
       if (body?.deleteSession === true) {
-        const undone = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId, { deleteCreated })
+        const undone = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId)
         const restore = undone.restore
         const cascade = undone.cascade ?? { count: 0, children: [], errors: 0 }
         return {
@@ -762,9 +722,7 @@ export function apply(ctx) {
             mismatched: restore.mismatched.length,
             errors: restore.errors.length + (undone.cleanup?.errors?.length ?? 0) + (cascade.errors ?? 0),
             children: cascade.count ?? 0,
-            protected: (restore.created?.protected ?? 0) + (restore.protected?.length ?? 0),
           },
-          created: restore.created,
           verified: restore.verified,
           cleanup: {
             removed: undone.cleanup?.removed?.length ?? 0,
@@ -778,21 +736,14 @@ export function apply(ctx) {
         }
       }
       const report = await restoreSnapshot(runtime.ctx, runtime.store, runtime.jobs, snapshotId, {
-        deleteCreated,
+        deleteCreated: body?.deleteCreated === true,
       })
-      return {
-        ok: true,
-        counts: {
-          restored: report.restored.length,
-          deleted: report.deleted.length,
-          mismatched: report.mismatched.length,
-          errors: report.errors.length,
-          protected: (report.created?.protected ?? 0) + (report.protected?.length ?? 0),
-        },
-        created: report.created,
-        verified: report.verified,
-        ms: report.ms,
-      }
+      return { ok: true, counts: {
+        restored: report.restored.length,
+        deleted: report.deleted.length,
+        mismatched: report.mismatched.length,
+        errors: report.errors.length,
+      }, verified: report.verified }
     })],
     ['/snapshot/delete', jsonRoute(async (req, body) => {
       const snapshotId = String(body?.snapshotId ?? '')
@@ -802,11 +753,10 @@ export function apply(ctx) {
     })],
     ['/undo', jsonRoute(async (req, body) => {
       const snapshotId = typeof body?.snapshotId === 'string' ? body.snapshotId : ''
-      const deleteCreated = body?.deleteCreated === true
       if (snapshotId !== '') {
         if (body?.confirmed !== true) throw new Error('缺少确认')
         if (runtime.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
-        const report = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId, { deleteCreated })
+        const report = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId)
         const cascade = report.cascade ?? { count: 0, children: [], errors: 0 }
         return { ok: true, restore: {
           restored: report.restore.restored.length,
@@ -814,8 +764,7 @@ export function apply(ctx) {
           mismatched: report.restore.mismatched.length,
           errors: report.restore.errors.length + (cascade.errors ?? 0),
           children: cascade.count ?? 0,
-          protected: (report.restore.created?.protected ?? 0) + (report.restore.protected?.length ?? 0),
-        }, created: report.restore.created, cascade: {
+        }, cascade: {
           count: cascade.count ?? 0,
           errors: cascade.errors ?? 0,
           children: Array.isArray(cascade.children) ? cascade.children : [],
@@ -824,7 +773,7 @@ export function apply(ctx) {
       const workspacePath = String(body?.workspacePath ?? '')
       if (workspacePath === '') throw new Error('缺少工作区路径')
       if (body?.confirmed !== true) throw new Error('缺少确认')
-      const report = await runtime.undoWorkspace(workspacePath, { deleteCreated })
+      const report = await runtime.undoWorkspace(workspacePath)
       const cascade = report.cascade ?? { count: 0, children: [], errors: 0 }
       return { ok: true, restore: {
         restored: report.restore.restored.length,
@@ -832,8 +781,7 @@ export function apply(ctx) {
         mismatched: report.restore.mismatched.length,
         errors: report.restore.errors.length + (cascade.errors ?? 0),
         children: cascade.count ?? 0,
-        protected: (report.restore.created?.protected ?? 0) + (report.restore.protected?.length ?? 0),
-      }, created: report.restore.created, cascade: {
+      }, cascade: {
         count: cascade.count ?? 0,
         errors: cascade.errors ?? 0,
         children: Array.isArray(cascade.children) ? cascade.children : [],
@@ -855,20 +803,7 @@ export function apply(ctx) {
       const report = await runtime.deleteWorkspace(body)
       return { ok: true, report }
     })],
-    ['/trash/list', jsonRoute(async () => {
-      const page = await runtime.store.trashPage()
-      return {
-        ok: true,
-        items: page.rows,
-        meta: {
-          total: page.total,
-          shown: page.rows.length,
-          truncated: page.truncated,
-          bytes: page.bytes,
-          signature: page.signature,
-        },
-      }
-    })],
+    ['/trash/list', jsonRoute(async () => ({ ok: true, items: await runtime.store.trashList() }))],
     ['/trash/restore', jsonRoute(async (req, body) => {
       const id = String(body?.id ?? '')
       if (id === '') throw new Error('缺少条目 id')
@@ -878,7 +813,7 @@ export function apply(ctx) {
         attached = await runtime.reattachSession(meta.sessionId,
           typeof meta.workspaceId === 'string' ? meta.workspaceId : '')
       }
-      return { ok: true, meta, restored: meta?.restored ?? 1, attached }
+      return { ok: true, meta, attached }
     })],
     ['/session/attach', jsonRoute(async (req, body) => {
       const sessionId = String(body?.sessionId ?? '')

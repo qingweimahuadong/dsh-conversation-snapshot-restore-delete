@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
       emptySession: '空对话', ungroupedSession: '未分组', archivedSession: '已归档', liveSession: '打开中',
       colConversation: '对话', colSnapshot: '快照名称', colTrashItem: '内容', colTime: '快照时间', colFiles: '文件', colSize: '占用', colStatus: '状态', colActions: '操作',
       statusReady: '可用', statusPartial: '不完整', statusFailed: '失败', statusRestored: '已还原', statusUndone: '已撤销',
-      restoreConfirm: '还原会补回缺失文件、恢复被改文件；快照之后新建的文件默认全部保留，只有你在预览里勾选才会移入回收站。继续？',
+      restoreConfirm: '还原会补回缺失文件、恢复被改文件，把之后新建的文件移入回收站，并删除这份快照对应的对话「{title}」。继续？',
       deleteSnapshotConfirm: '删除这份快照？快照不进入回收站，删除后不能再还原到它。',
       conversationDeleted: '快照对应的对话已删除',
       deleteSelected: '删除选中', batchDeleteConfirm: '删除选中的 {count} 份快照？快照不进入回收站，删除后不能再还原到这些快照。',
@@ -57,9 +57,8 @@ window.__ModuleLoader__.load({
       skip: '跳过', openFolder: '打开所在文件夹', errors: '失败项', removed: '已移入回收站',
       trashEmpty: '对话回收站是空的', origin: '原位置', size: '大小', purge: '彻底删除', clearTrash: '清空回收站',
       clearTrashConfirm: '清空回收站？里面的文件与会话记录会被彻底删除，不能恢复。',
-      trashDesc: '这里按对话分组存放这些操作移走的文件、会话记录和投影缓存：删除对话、彻底删除工作区、还原快照。子智能体对话会作为「子对话」挂在主对话分组下面，并标出「属于《主对话标题》」；还原整组会把对话记录和文件一起放回。一次回滚/删除涉及很多文件时会合并成一条批量条目，按原目录结构整批还原。删除快照本身不进回收站，是直接删除。',
+      trashDesc: '这里按对话分组存放这些操作移走的文件、会话记录和投影缓存：删除对话、彻底删除工作区、还原快照。子智能体对话会作为「子对话」挂在主对话分组下面，并标出「属于《主对话标题》」；还原整组会把对话记录和文件一起放回。删除快照本身不进回收站，是直接删除。',
       trashCacheHint: '同一次对话的缓存，还原对话时会一起恢复',
-      trashBatchHint: '整批条目：还原时按原目录结构放回工作区',
       trashNameSession: '已删除的对话「{title}」',
       trashNameSessionUnknown: '已删除的对话（{id}）',
       trashNameCache: '对话缓存「{title}」',
@@ -160,37 +159,6 @@ window.__ModuleLoader__.load({
       hintAiRepair: '删除失败时让 AI 给出处理办法：重试、改只读、改名、移到回收站或跳过。',
       hintHideTitles: '列表里不显示对话标题，只显示会话 id，截图或录屏时用。',
       hintTimeWindow: '把对话时间范围内新建、但没有工具调用记录的文件也列出来。可能有误判，默认关。',
-      restorePreviewTitle: '还原预览',
-      restorePreviewLoading: '正在检查这次回滚会做什么…',
-      restorePreviewWillRestore: '会补回或恢复 {count} 个文件',
-      restorePreviewNothingToRestore: '工作目录已经和快照一致，没有需要补回的文件。',
-      restorePreviewExecute: '执行还原',
-      restoreWillDeleteConversation: '这份快照对应的对话「{title}」会被删除。',
-      createdHeader: '快照之后新建的文件',
-      createdNone: '没有发现这次对话新建的文件，默认不会删除任何文件。',
-      createdSummary: '这次对话（含子对话）在快照之后新建了 {count} 个文件，共约 {size}。默认全部保留。',
-      createdDeleteSummary: '若勾选删除，这 {count} 个文件（约 {size}）会移入回收站，之后可整批还原。',
-      createdTopDirs: '主要来自：{list}',
-      createdRootDir: '工作目录根',
-      createdSampleHint: '前 {count} 个（相对工作目录）：',
-      createdOlderKept: '另有 {count} 个跟踪到的文件修改时间早于快照，不会动。',
-      createdProtected: '位于已安装插件目录的 {count} 个路径已跳过（不回滚、不删除）。',
-      createdUntracked: '工作区里还有约 {count} 个与这次对话无关的文件，不会动。',
-      createdDeleteOption: '同时删除这些新建文件（移入回收站，可还原）',
-      createdDeleteConfirm: '确认把这 {count} 个新建文件（约 {size}）移入回收站？之后可以在回收站整批还原。',
-      createdLimitTitle: '超过单次回滚删除上限',
-      createdLimitBody: '这次要删除 {count} 个文件（约 {size}），超过上限（{maxCount} 个 / {maxSize}）。已禁止删除；可以只还原文件，或先到设置里调高上限、手动清理。',
-      createdFallbackWarn: '这个会话没有可用的写入记录，只能按修改时间推断哪些文件是新建的，请仔细核对下面的列表。',
-      linesCreatedKept: '保留了 {count} 个快照之后新建的文件（未删除）',
-      linesProtectedSkipped: '跳过 {count} 个位于已安装插件目录的路径',
-      trashNameRestoreBatch: '还原时移走的 {count} 个文件（{size}）',
-      trashNameDeleteBatch: '对话新建的 {count} 个文件（{size}）',
-      trashTruncated: '还有 {count} 条未显示（只显示最近 {shown} 条）',
-      protectedSkipped: '{count} 个位于已安装插件目录的文件已跳过',
-      settingsRestoreMaxDelete: '单次回滚最多删除文件数',
-      hintRestoreMaxDelete: '回滚时一次最多删除多少个新建文件。超过就拒绝执行，并提示你调高上限或手动清理，避免宿主卡死。默认 300。',
-      settingsRestoreMaxDeleteBytes: '单次回滚删除总量上限（MB）',
-      hintRestoreMaxDeleteBytes: '一次回滚要删除的总字节数上限。默认 500 MB。',
     }
     const EN = {
       settingsLabel: 'Conversation cleanup',
@@ -209,7 +177,7 @@ window.__ModuleLoader__.load({
       emptySession: 'empty', ungroupedSession: 'ungrouped', archivedSession: 'archived', liveSession: 'open',
       colConversation: 'Conversation', colSnapshot: 'Snapshot name', colTrashItem: 'Item', colTime: 'Taken', colFiles: 'Files', colSize: 'Size', colStatus: 'Status', colActions: 'Actions',
       statusReady: 'Ready', statusPartial: 'Partial', statusFailed: 'Failed', statusRestored: 'Restored', statusUndone: 'Undone',
-      restoreConfirm: 'Restore puts missing files back and reverts changed files. Files created after the snapshot are kept by default; they only move to trash if you tick the option in the preview. Continue?',
+      restoreConfirm: 'Restore puts the working directory back to this snapshot: missing files return, changed files revert, newer files move to trash, and the conversation this snapshot belongs to is deleted: "{title}". Continue?',
       deleteSnapshotConfirm: 'Delete this snapshot? Snapshots do not go to the trash; after deletion it cannot be restored.',
       conversationDeleted: 'The conversation this snapshot belongs to was deleted',
       deleteSelected: 'Delete selected', batchDeleteConfirm: 'Delete the {count} selected snapshots? Snapshots do not go to the trash; they cannot be restored after deletion.',
@@ -224,9 +192,8 @@ window.__ModuleLoader__.load({
       skip: 'Skip', openFolder: 'Open folder', errors: 'Failures', removed: 'Moved to trash',
       trashEmpty: 'Conversation trash is empty', origin: 'Original path', size: 'Size', purge: 'Delete permanently', clearTrash: 'Empty trash',
       clearTrashConfirm: 'Empty the trash? Files and conversation records inside are deleted permanently.',
-      trashDesc: 'Items here are grouped by conversation: files, session records and projection caches moved out by deleting a conversation, deleting a workspace or restoring a snapshot. Subagent conversations appear as "sub-conversations" under their main conversation and say which conversation they belong to. Restoring a group puts the records and files back together. When one rollback or deletion touches many files, they become a single batch entry that restores the whole directory structure at once. Deleting a snapshot does not use the trash; it is permanent.',
+      trashDesc: 'Items here are grouped by conversation: files, session records and projection caches moved out by deleting a conversation, deleting a workspace or restoring a snapshot. Subagent conversations appear as "sub-conversations" under their main conversation and say which conversation they belong to. Restoring a group puts the records and files back together. Deleting a snapshot does not use the trash; it is permanent.',
       trashCacheHint: 'Cache of the same conversation; restored together with it',
-      trashBatchHint: 'Batch entry: restoring puts every file back with its original directory structure',
       trashNameSession: 'Deleted conversation "{title}"',
       trashNameSessionUnknown: 'Deleted conversation ({id})',
       trashNameCache: 'Conversation cache "{title}"',
@@ -327,37 +294,6 @@ window.__ModuleLoader__.load({
       hintAiRepair: 'When a deletion fails, AI proposes a remedy: retry, clear read-only, rename aside, move to trash or skip.',
       hintHideTitles: 'Hide conversation titles and show session ids only, for screenshots or recordings.',
       hintTimeWindow: 'Also list files created in the conversation time window that have no tool call. May catch unrelated files; off by default.',
-      restorePreviewTitle: 'Restore preview',
-      restorePreviewLoading: 'Checking what this rollback will do…',
-      restorePreviewWillRestore: '{count} files will be put back or reverted',
-      restorePreviewNothingToRestore: 'The working directory already matches the snapshot; no file needs restoring.',
-      restorePreviewExecute: 'Restore',
-      restoreWillDeleteConversation: 'The conversation this snapshot belongs to ("{title}") will be deleted.',
-      createdHeader: 'Files created after the snapshot',
-      createdNone: 'No file created by this conversation was found; nothing is deleted by default.',
-      createdSummary: 'This conversation (including sub-conversations) created {count} files after the snapshot, about {size} in total. All are kept by default.',
-      createdDeleteSummary: 'If you tick the option, these {count} files (about {size}) move to the trash and can be restored as a batch.',
-      createdTopDirs: 'Mostly from: {list}',
-      createdRootDir: 'workspace root',
-      createdSampleHint: 'First {count} (relative to the working directory):',
-      createdOlderKept: 'Another {count} tracked files are older than the snapshot and are not touched.',
-      createdProtected: '{count} paths inside installed plugin directories were skipped (not rolled back, not deleted).',
-      createdUntracked: 'About {count} other files in the workspace are unrelated to this conversation and will not be touched.',
-      createdDeleteOption: 'Also delete these created files (move to trash, restorable)',
-      createdDeleteConfirm: 'Move these {count} created files (about {size}) to the trash? You can restore them as a batch from the trash.',
-      createdLimitTitle: 'Over the one-time deletion cap',
-      createdLimitBody: 'This would delete {count} files (about {size}), over the cap ({maxCount} files / {maxSize}). Deletion is blocked; restore without deleting, or raise the cap / clean up manually first.',
-      createdFallbackWarn: 'This conversation has no usable write records, so created files are inferred from modification time. Check the list carefully.',
-      linesCreatedKept: '{count} files created after the snapshot were kept (not deleted)',
-      linesProtectedSkipped: 'Skipped {count} paths inside installed plugin directories',
-      trashNameRestoreBatch: '{count} files moved by a restore ({size})',
-      trashNameDeleteBatch: '{count} files created by the conversation ({size})',
-      trashTruncated: '{count} more items not shown (newest {shown} only)',
-      protectedSkipped: '{count} files inside installed plugin directories were skipped',
-      settingsRestoreMaxDelete: 'Max files a rollback may delete',
-      hintRestoreMaxDelete: 'How many created files one rollback may delete. Above it the rollback refuses and asks you to raise the cap or clean up; keeps the host responsive. Default 300.',
-      settingsRestoreMaxDeleteBytes: 'Max total size a rollback may delete (MB)',
-      hintRestoreMaxDeleteBytes: 'Upper bound for the total bytes a single rollback deletes. Default 500 MB.',
     }
     const T = String(navigator.language || '').toLowerCase().startsWith('zh') ? ZH : EN
 
@@ -432,12 +368,6 @@ window.__ModuleLoader__.load({
       styleEl.textContent = CSS
       document.head.appendChild(styleEl)
     }
-
-    // While any modal/progress overlay is open, background polling pauses so
-    // the settings page never competes with a running restore for the host.
-    let modalDepth = 0
-    function pushModal() { modalDepth += 1 }
-    function popModal() { modalDepth = Math.max(0, modalDepth - 1) }
 
     function fmtBytes(bytes) {
       const value = typeof bytes === 'number' && Number.isFinite(bytes) ? bytes : 0
@@ -630,7 +560,6 @@ window.__ModuleLoader__.load({
       card.append(heading, line, bar, current)
       overlay.appendChild(card)
       document.body.appendChild(overlay)
-      pushModal()
       let closed = false
       const timer = setInterval(async () => {
         try {
@@ -657,7 +586,6 @@ window.__ModuleLoader__.load({
         closed = true
         clearInterval(timer)
         overlay.remove()
-        popModal()
       }
       return { close }
     }
@@ -685,215 +613,14 @@ window.__ModuleLoader__.load({
         card.append(heading, body, actions)
         overlay.appendChild(card)
         document.body.appendChild(overlay)
-        pushModal()
         const finish = (value) => {
           overlay.remove()
-          popModal()
           resolve(value)
         }
         cancel.onclick = () => finish(false)
         ok.onclick = () => finish(true)
         overlay.onclick = (event) => { if (event.target === overlay) finish(false) }
       })
-    }
-
-    /**
-     * Rollback preview dialog: shows what a restore would do, keeps created
-     * files unless the user ticks the explicit option (and confirms again),
-     * and returns the choice. Nothing is changed while this dialog is open.
-     *
-     * @param {object} preview `preview` from POST /snapshot/preview
-     * @param {object} options { conversationName, children, deleteSession }
-     * @returns {Promise<{deleteCreated:boolean}|null>} null when cancelled
-     */
-    function openRestorePreviewDialog(preview, options = {}) {
-      const created = preview?.created ?? {}
-      const limits = created?.limits ?? {}
-      const children = Array.isArray(options.children) ? options.children : []
-      return new Promise((resolve) => {
-        ensureStyle()
-        const overlay = document.createElement('div')
-        overlay.className = 'dcs-overlay'
-        overlay.setAttribute('role', 'dialog')
-        overlay.setAttribute('aria-modal', 'true')
-        const card = document.createElement('div')
-        card.className = 'dcs-card'
-        card.style.width = 'min(680px, 94vw)'
-        const heading = document.createElement('h3')
-        heading.textContent = T.restorePreviewTitle
-        const sub = document.createElement('div')
-        sub.className = 'dcs-muted'
-        sub.textContent = typeof options.conversationName === 'string' ? options.conversationName : ''
-
-        const lines = document.createElement('div')
-        lines.className = 'dcs-panel'
-        const addLine = (text, className) => {
-          if (typeof text !== 'string' || text === '') return
-          const item = document.createElement('div')
-          item.className = className ?? 'dcs-muted'
-          item.textContent = text
-          lines.appendChild(item)
-        }
-        const restoreCount = Number(preview?.restoreCount ?? 0) || 0
-        addLine(restoreCount > 0
-          ? format(T.restorePreviewWillRestore, { count: restoreCount })
-          : T.restorePreviewNothingToRestore)
-        if (options.deleteSession !== false && typeof options.conversationName === 'string'
-          && options.conversationName !== '') {
-          addLine(format(T.restoreWillDeleteConversation, { title: options.conversationName }))
-        }
-        if (children.length > 0) addLine(cascadeLine(children))
-        card.append(heading, sub, lines)
-
-        let deleteBox = null
-        const section = document.createElement('div')
-        section.className = 'dcs-panel'
-        const header = document.createElement('strong')
-        header.textContent = T.createdHeader
-        section.appendChild(header)
-        if ((Number(created.count) || 0) <= 0) {
-          const none = document.createElement('div')
-          none.className = 'dcs-muted'
-          none.textContent = T.createdNone
-          section.appendChild(none)
-        } else {
-          const sum = document.createElement('div')
-          sum.className = 'dcs-muted'
-          sum.textContent = format(T.createdSummary, { count: created.count, size: fmtBytes(created.bytes ?? 0) })
-          section.appendChild(sum)
-          const deleteLine = document.createElement('div')
-          deleteLine.className = 'dcs-hint'
-          deleteLine.textContent = format(T.createdDeleteSummary, {
-            count: created.count,
-            size: fmtBytes(created.bytes ?? 0),
-          })
-          section.appendChild(deleteLine)
-          const dirsText = (Array.isArray(created.topDirs) ? created.topDirs : [])
-            .slice(0, 5)
-            .map(row => `${row.name === '.' ? T.createdRootDir : `${row.name}/`}（${row.count}）`)
-            .join('、')
-          if (dirsText !== '') {
-            const dirs = document.createElement('div')
-            dirs.className = 'dcs-hint'
-            dirs.textContent = format(T.createdTopDirs, { list: dirsText })
-            section.appendChild(dirs)
-          }
-          const hint = (text) => {
-            if (typeof text !== 'string' || text === '') return
-            const item = document.createElement('div')
-            item.className = 'dcs-hint'
-            item.textContent = text
-            section.appendChild(item)
-          }
-          if ((created.retainedOlder ?? 0) > 0) hint(format(T.createdOlderKept, { count: created.retainedOlder }))
-          if ((created.protected ?? 0) > 0) hint(format(T.createdProtected, { count: created.protected }))
-          if ((created.untracked ?? 0) > 0) hint(format(T.createdUntracked, { count: created.untracked }))
-          if (created.mode === 'time-window') {
-            const warn = document.createElement('div')
-            warn.className = 'dcs-warn'
-            warn.textContent = T.createdFallbackWarn
-            section.appendChild(warn)
-          }
-          const sample = Array.isArray(created.sample) ? created.sample : []
-          if (sample.length > 0) {
-            hint(format(T.createdSampleHint, { count: sample.length }))
-            const list = document.createElement('div')
-            list.className = 'dcs-list'
-            for (const rel of sample) {
-              const row = document.createElement('div')
-              row.className = 'dcs-mono'
-              row.textContent = rel
-              list.appendChild(row)
-            }
-            section.appendChild(list)
-          }
-          const option = document.createElement('label')
-          option.className = 'dcs-check'
-          const box = document.createElement('input')
-          box.type = 'checkbox'
-          box.checked = false
-          const text = document.createElement('span')
-          text.textContent = T.createdDeleteOption
-          option.append(box, text)
-          section.appendChild(option)
-          deleteBox = box
-          if (limits.exceeds === true) {
-            box.disabled = true
-            const limitTitle = document.createElement('div')
-            limitTitle.className = 'dcs-danger'
-            limitTitle.textContent = T.createdLimitTitle
-            const limitBody = document.createElement('div')
-            limitBody.className = 'dcs-warn'
-            limitBody.textContent = format(T.createdLimitBody, {
-              count: created.count,
-              size: fmtBytes(created.bytes ?? 0),
-              maxCount: limits.maxFiles ?? 0,
-              maxSize: fmtBytes(limits.maxBytes ?? 0),
-            })
-            section.append(limitTitle, limitBody)
-          }
-        }
-        card.appendChild(section)
-
-        const actions = document.createElement('div')
-        actions.className = 'dcs-cardActions'
-        const cancel = document.createElement('button')
-        cancel.className = 'dcs-btn'
-        cancel.textContent = T.cancel
-        const ok = document.createElement('button')
-        ok.className = 'dcs-btn dcs-btnPrimary'
-        ok.textContent = T.restorePreviewExecute
-        actions.append(cancel, ok)
-        card.appendChild(actions)
-        overlay.appendChild(card)
-        document.body.appendChild(overlay)
-        pushModal()
-        const finish = (value) => {
-          window.removeEventListener('keydown', onKey, true)
-          overlay.remove()
-          popModal()
-          resolve(value)
-        }
-        const onKey = (event) => { if (event.key === 'Escape') finish(null) }
-        window.addEventListener('keydown', onKey, true)
-        cancel.onclick = () => finish(null)
-        overlay.onclick = (event) => { if (event.target === overlay) finish(null) }
-        ok.onclick = async () => {
-          if (deleteBox !== null && deleteBox.checked === true && limits.exceeds !== true) {
-            const confirmed = await confirmDialog(T.confirm, format(T.createdDeleteConfirm, {
-              count: created.count,
-              size: fmtBytes(created.bytes ?? 0),
-            }), T.confirm)
-            if (confirmed !== true) return
-            finish({ deleteCreated: true })
-            return
-          }
-          finish({ deleteCreated: false })
-        }
-      })
-    }
-
-    /**
-     * Fetch the preview for one snapshot and let the user confirm the rollback.
-     * Returns null when the user cancels.
-     */
-    async function previewRollback(snapshotId, options = {}) {
-      const progress = openProgress(T.restorePreviewLoading)
-      let preview = null
-      try {
-        const response = await api('/snapshot/preview', { snapshotId })
-        preview = response.preview ?? null
-      } catch (error) {
-        progress.close()
-        showFailure(error)
-        return null
-      }
-      progress.close()
-      if (preview === null) {
-        showFailure(new Error(T.failedTitle))
-        return null
-      }
-      return openRestorePreviewDialog(preview, options)
     }
 
     // ── sound and result feedback ─────────────────────────────────────────
@@ -974,11 +701,9 @@ window.__ModuleLoader__.load({
       card.appendChild(actions)
       overlay.appendChild(card)
       document.body.appendChild(overlay)
-      pushModal()
       const finish = () => {
         window.removeEventListener('keydown', onKey, true)
         overlay.remove()
-        popModal()
       }
       const onKey = (event) => { if (event.key === 'Escape') finish() }
       close.onclick = finish
@@ -1006,11 +731,6 @@ window.__ModuleLoader__.load({
         lines.push(format(T.linesMismatch, { count: counts.mismatched }))
       }
       if ((counts.errors ?? 0) > 0) lines.push(format(T.linesErrors, { count: counts.errors }))
-      const created = result?.created
-      if (created !== null && created !== undefined && (Number(created.count) || 0) > 0 && (counts.deleted ?? 0) === 0) {
-        lines.push(format(T.linesCreatedKept, { count: created.count }))
-      }
-      if ((counts.protected ?? 0) > 0) lines.push(format(T.linesProtectedSkipped, { count: counts.protected }))
       const cascadeCount = result?.cascade?.count ?? counts.children ?? 0
       if (cascadeCount > 0) lines.push(format(T.cascadeDeleted, { count: cascadeCount }))
       if ((result?.cascade?.errors ?? 0) > 0) lines.push(format(T.cascadeFailed, { count: result.cascade.errors }))
@@ -1024,21 +744,12 @@ window.__ModuleLoader__.load({
         const key = normalizePathKey(workspacePath)
         const snapshot = (state.snapshots || []).find(item =>
           !item.undoneAt && (key === '' || normalizePathKey(item.workspacePath) === key))
-        if (snapshot === undefined) return { loaded: true, snapshot: null, children: [], title: '' }
+        if (snapshot === undefined) return { loaded: true, snapshot: null, children: [] }
         const tree = sessionTree(state.sessions)
         const ids = tree.descendants(snapshot.sessionId)
-        const own = (state.sessions || []).find(row => row.id === snapshot.sessionId)
-        const title = typeof own?.title === 'string' && own.title !== '' && own.title !== snapshot.sessionId
-          ? own.title
-          : (typeof snapshot.title === 'string' ? snapshot.title : '')
-        return {
-          loaded: true,
-          snapshot,
-          children: ids.map(row => ({ id: row.id, title: row.title })),
-          title,
-        }
+        return { loaded: true, snapshot, children: ids.map(row => ({ id: row.id, title: row.title })) }
       } catch {
-        return { loaded: false, snapshot: null, children: [], title: '' }
+        return { loaded: false, snapshot: null, children: [] }
       }
     }
 
@@ -1048,25 +759,11 @@ window.__ModuleLoader__.load({
         showResultDialog('info', T.notice, [T.noSnapshot])
         return
       }
-      if (preview.snapshot === null || preview.snapshot === undefined) {
-        showFailure(new Error(T.noSnapshot))
-        return
-      }
-      // Same preview-first flow as the snapshots tab: no file is deleted
-      // unless the user explicitly ticks the option.
-      const choice = await previewRollback(preview.snapshot.id, {
-        conversationName: preview.title,
-        children: preview.children,
-        deleteSession: true,
-      })
-      if (choice === null) return
+      const message = [T.undoConfirm, ...(preview.children.length > 0 ? [cascadeLine(preview.children)] : [])]
+      if (!(await confirmDialog(T.title, message.join('\n\n'), T.restore))) return
       const progress = openProgress(T.menuUndo)
       try {
-        const result = await api('/undo', {
-          snapshotId: preview.snapshot.id,
-          confirmed: true,
-          deleteCreated: choice.deleteCreated === true,
-        })
+        const result = await api('/undo', { workspacePath, confirmed: true })
         showResultDialog('success', T.okUndone, restoredLines(result))
       } catch (error) {
         showFailure(error)
@@ -1086,23 +783,11 @@ window.__ModuleLoader__.load({
         }
         const tree = sessionTree(state.sessions)
         const children = tree.descendants(snapshot.sessionId).map(row => ({ id: row.id, title: row.title }))
-        const own = (state.sessions || []).find(row => row.id === snapshot.sessionId)
-        const conversationName = typeof own?.title === 'string' && own.title !== '' && own.title !== snapshot.sessionId
-          ? own.title
-          : (typeof snapshot.title === 'string' ? snapshot.title : '')
-        const choice = await previewRollback(snapshot.id, {
-          conversationName,
-          children,
-          deleteSession: true,
-        })
-        if (choice === null) return
+        const message = [T.undoConfirm, ...(children.length > 0 ? [cascadeLine(children)] : [])]
+        if (!(await confirmDialog(T.title, message.join('\n\n'), T.restore))) return
         const progress = openProgress(T.menuUndo)
         try {
-          const result = await api('/undo', {
-            snapshotId: snapshot.id,
-            confirmed: true,
-            deleteCreated: choice.deleteCreated === true,
-          })
+          const result = await api('/undo', { snapshotId: snapshot.id, confirmed: true })
           showResultDialog('success', T.okUndone, restoredLines(result))
         } finally {
           progress.close()
@@ -1378,7 +1063,6 @@ window.__ModuleLoader__.load({
           const result = response.result ?? {}
           const residue = result.residue ?? null
           const lines = [format(T.deleteSummary, { removed: result.counts?.removed ?? 0 })]
-          if ((result.counts?.protected ?? 0) > 0) lines.push(format(T.protectedSkipped, { count: result.counts.protected }))
           if ((result.counts?.errors ?? 0) > 0) lines.push(format(T.linesErrors, { count: result.counts.errors }))
           if ((result.cascade?.count ?? 0) > 0) lines.push(format(T.cascadeDeleted, { count: result.cascade.count }))
           if ((result.cascade?.errors ?? 0) > 0) lines.push(format(T.cascadeFailed, { count: result.cascade.errors }))
@@ -1412,13 +1096,11 @@ window.__ModuleLoader__.load({
         job.current === '' ? null : h('div', { className: 'dcs-mono' }, format(T.current, { path: job.current })))
     }
 
-    function useJobs(paused) {
+    function useJobs() {
       const [jobs, setJobs] = React.useState([])
       React.useEffect(() => {
         let alive = true
         const tick = async () => {
-          // Pause while a dialog/progress overlay is open or an action runs.
-          if (paused === true || modalDepth > 0) return
           try {
             const result = await api('/jobs')
             if (alive) setJobs(result.jobs || [])
@@ -1429,33 +1111,8 @@ window.__ModuleLoader__.load({
         void tick()
         const timer = setInterval(tick, 900)
         return () => { alive = false; clearInterval(timer) }
-      }, [paused])
+      }, [])
       return jobs
-    }
-
-    /**
-     * Cheap fingerprint of the settings-page payload. When it does not change,
-     * a poll tick keeps the previous state object and React skips the render -
-     * a huge trash no longer makes the page re-render on every tick.
-     */
-    function stateFingerprint(state) {
-      if (state === null || typeof state !== 'object') return ''
-      const trash = Array.isArray(state.trash) ? state.trash : []
-      const trashMeta = state.trashMeta ?? {}
-      const snapshots = Array.isArray(state.snapshots) ? state.snapshots : []
-      const sessions = Array.isArray(state.sessions) ? state.sessions : []
-      const snapshotSignature = snapshots
-        .map(row => `${row.id}:${row.restoredAt ?? ''}:${row.undoneAt ?? ''}:${row.status ?? ''}`)
-        .join(',')
-      return [
-        Number(trashMeta.total ?? trash.length) || 0,
-        trash[0]?.id ?? '',
-        snapshots.length,
-        snapshotSignature,
-        sessions.length,
-        Array.isArray(state.cascadeLog) ? state.cascadeLog.length : 0,
-        JSON.stringify(state.settings ?? {}),
-      ].join('|')
     }
 
     function SettingsPage() {
@@ -1463,14 +1120,13 @@ window.__ModuleLoader__.load({
       const [state, setState] = React.useState(null)
       const [error, setError] = React.useState('')
       const [busy, setBusy] = React.useState(false)
-      const jobs = useJobs(busy)
+      const jobs = useJobs()
       const running = jobs.find(job => job.status === 'running')
 
       const refresh = React.useCallback(async () => {
         try {
           const next = await api('/state')
-          setState((current) => (current !== null
-            && stateFingerprint(current) === stateFingerprint(next) ? current : next))
+          setState(next)
           setError('')
         } catch (loadError) {
           setError(loadError?.message ?? String(loadError))
@@ -1639,27 +1295,18 @@ window.__ModuleLoader__.load({
                     className: 'dcs-btn', disabled: busy,
                     onClick: async () => {
                       const children = tree.descendants(row.sessionId).map(child => ({ id: child.id, title: child.title }))
-                      // Preview first: the rollback never deletes files unless the
-                      // user ticks the explicit option and confirms a second time.
-                      const choice = await previewRollback(row.id, {
-                        conversationName: conversationName(row),
-                        children,
-                        deleteSession: true,
-                      })
-                      if (choice === null) return
-                      await action(() => api('/snapshot/restore', {
-                        snapshotId: row.id,
-                        confirmed: true,
-                        deleteCreated: choice.deleteCreated === true,
-                        deleteSession: true,
-                      }), T.restore, (response) => ({
-                        title: T.okSnapshotRestored,
-                        lines: [
-                          ...restoredLines(response),
-                          response.sessionDeleted === true ? T.conversationDeleted : '',
-                          T.linesSnapshotKept,
-                        ].filter(line => line !== ''),
-                      }))
+                      const message = [format(T.restoreConfirm, { title: conversationName(row) })]
+                      if (children.length > 0) message.push(format(T.cascadeWillDeleteShort, { count: children.length }))
+                      if (!window.confirm(message.join('\n\n'))) return
+                      await action(() => api('/snapshot/restore', { snapshotId: row.id, confirmed: true, deleteCreated: true, deleteSession: true }),
+                        T.restore, (response) => ({
+                          title: T.okSnapshotRestored,
+                          lines: [
+                            ...restoredLines(response),
+                            response.sessionDeleted === true ? T.conversationDeleted : '',
+                            T.linesSnapshotKept,
+                          ].filter(line => line !== ''),
+                        }))
                     },
                   }, T.restore),
                   h('button', {
@@ -1723,7 +1370,6 @@ window.__ModuleLoader__.load({
           title: T.okDeleted,
           lines: [
             format(T.deleteSummary, { removed: result?.counts?.removed ?? 0 }),
-            (result?.counts?.protected ?? 0) > 0 ? format(T.protectedSkipped, { count: result.counts.protected }) : '',
             (result?.cascade?.count ?? 0) > 0 ? format(T.cascadeDeleted, { count: result.cascade.count }) : '',
             (result?.cascade?.errors ?? 0) > 0 ? format(T.cascadeFailed, { count: result.cascade.errors }) : '',
             T.linesTrash,
@@ -1774,8 +1420,6 @@ window.__ModuleLoader__.load({
           h('strong', null, T.schedules),
           h('div', { className: 'dcs-list' }, plan.records.schedules.map(row =>
             h('div', { key: row.id }, row.title || row.id)))),
-        (plan.totals?.protected ?? 0) > 0 ? h('div', { className: 'dcs-hint' },
-          format(T.protectedSkipped, { count: plan.totals.protected })) : null,
         cascadeChildren.length === 0 ? null : h('div', null,
           h('strong', null, T.cascadeChildrenSection),
           h('div', { className: 'dcs-list' }, cascadeChildren.map(child =>
@@ -1876,7 +1520,6 @@ window.__ModuleLoader__.load({
 
     function TrashTab({ state, action, busy }) {
       const items = state.trash ?? []
-      const trashMeta = state.trashMeta ?? {}
       const sessions = state.sessions ?? []
       const [collapsed, setCollapsed] = React.useState(new Set())
       const sessionById = new Map((Array.isArray(sessions) ? sessions : []).map(row => [row?.id, row]))
@@ -1910,12 +1553,6 @@ window.__ModuleLoader__.load({
           return title !== '' ? format(T.trashNameCache, { title }) : format(T.trashNameCacheUnknown, { id })
         }
         if (item.kind === 'restore-created') return format(T.trashNameRestoreFile, { name: baseName(item.origin) })
-        if (item.kind === 'restore-created-batch' || item.kind === 'delete-created-batch') {
-          const count = Number(item.count) || (Array.isArray(item.items) ? item.items.length : 0)
-          const size = fmtBytes(Number(item.bytes) || Number(item.size) || 0)
-          return format(item.kind === 'restore-created-batch' ? T.trashNameRestoreBatch : T.trashNameDeleteBatch,
-            { count, size })
-        }
         if (item.kind === 'workspace-folder') return format(T.trashNameWorkspace, { name: baseName(item.origin) })
         if (item.kind === 'created-file') return format(T.trashNameCreatedFile, { name: baseName(item.origin) })
         if (item.kind === 'attachment') return format(T.trashNameAttachment, { name: baseName(item.origin).slice(0, 12) })
@@ -1923,8 +1560,7 @@ window.__ModuleLoader__.load({
       }
       const kindRank = (item) => (item.kind === 'session-log' ? 0 : item.kind === 'projcache' ? 1 : 2)
       const orderItems = (list) => [...list].sort((a, b) => kindRank(a) - kindRank(b) || atOf(b) - atOf(a))
-      const bytesOf = (item) => Number(item.bytes) || Number(item.size) || 0
-      const sizeLabel = (item) => (bytesOf(item) > 0 ? fmtBytes(bytesOf(item)) : '—')
+      const sizeLabel = (item) => ((item.size ?? 0) > 0 ? fmtBytes(item.size) : '—')
 
       // ── group by conversation (subagents belong to their root conversation) ──
       const groupKeyOf = (item) => {
@@ -2028,9 +1664,8 @@ window.__ModuleLoader__.load({
           let reload = false
           for (const item of ordered) {
             try {
-              const response = await api('/trash/restore', { id: item.id })
-              const count = Number(response?.restored) || Number(item.count) || (Array.isArray(item.items) ? item.items.length : 1)
-              restored += count
+              await api('/trash/restore', { id: item.id })
+              restored += 1
               if (item.kind === 'session-log' && item.isSubagent !== true) reload = true
             } catch {
               failed += 1
@@ -2080,9 +1715,7 @@ window.__ModuleLoader__.load({
       h('td', null,
         h('span', { className: 'dcs-muted' }, sub ? '└─ ' : ''),
         trashName(item),
-        item.kind === 'projcache' ? h('div', { className: 'dcs-muted' }, T.trashCacheHint) : null,
-        item.kind === 'restore-created-batch' || item.kind === 'delete-created-batch'
-          ? h('div', { className: 'dcs-muted' }, T.trashBatchHint) : null),
+        item.kind === 'projcache' ? h('div', { className: 'dcs-muted' }, T.trashCacheHint) : null),
       h('td', null, sizeLabel(item)),
       h('td', null, fmtTime(atOf(item) || undefined)),
       h('td', { className: 'dcs-mono' }, typeof item.origin === 'string' ? item.origin : ''),
@@ -2136,29 +1769,18 @@ window.__ModuleLoader__.load({
           count: Array.isArray(row.children) ? row.children.length : 0,
         })))))
 
-      const totalTrash = Number(trashMeta.total)
-      const hiddenCount = Number.isFinite(totalTrash) ? Math.max(0, totalTrash - items.length) : 0
-      const truncated = trashMeta.truncated === true || hiddenCount > 0
-      const truncatedNode = truncated
-        ? h('div', { className: 'dcs-hint' }, format(T.trashTruncated, {
-          count: hiddenCount,
-          shown: items.length,
-        }))
-        : null
-
       return h('div', { className: 'dcs-panel' },
         h('div', { className: 'dcs-desc' }, T.trashDesc),
         auditNode,
         h('div', { className: 'dcs-row' },
           h('strong', null, T.tabTrash),
           h('button', {
-            className: 'dcs-btn', disabled: busy || (groups.length === 0 && hiddenCount === 0),
+            className: 'dcs-btn', disabled: busy || groups.length === 0,
             onClick: async () => {
               if (!window.confirm(T.clearTrashConfirm)) return
               await action(() => api('/trash/purge', {}), undefined, { title: T.okTrashCleared })
             },
           }, T.clearTrash)),
-        truncatedNode,
         groups.length === 0 ? h('div', { className: 'dcs-muted' }, T.trashEmpty)
           : h('table', { className: 'dcs-table dcs-trashTable' },
             h('thead', null, h('tr', null, h('th', null, T.colTrashItem), h('th', null, T.size), h('th', null, T.colTime), h('th', null, T.origin), h('th', null, T.colActions))),
@@ -2263,8 +1885,6 @@ window.__ModuleLoader__.load({
         numberField('emptyHours', T.settingsEmptyHours, undefined, T.hintEmptyHours),
         checkField('autoDeleteEmptyDrafts', T.settingsAutoDeleteDrafts, T.hintAutoDeleteDrafts),
         numberField('trashDays', T.settingsTrashDays, undefined, T.hintTrashDays),
-        numberField('restoreMaxDelete', T.settingsRestoreMaxDelete, undefined, T.hintRestoreMaxDelete),
-        numberField('restoreMaxDeleteBytes', T.settingsRestoreMaxDeleteBytes, 1024 * 1024, T.hintRestoreMaxDeleteBytes),
         checkField('autoDeleteSnapshotAfterRestore', T.settingsAutoDelete, T.hintAutoDelete),
         checkField('aiSuggest', T.settingsAiSuggest, T.hintAiSuggest),
         checkField('aiRepair', T.settingsAiRepair, T.hintAiRepair),

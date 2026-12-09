@@ -104,7 +104,6 @@ test('routes are registered', () => {
   assert.ok(routes.has('/conversation-snapshot/state'))
   assert.ok(routes.has('/conversation-snapshot/jobs'))
   assert.ok(routes.has('/conversation-snapshot/delete/scan'))
-  assert.ok(routes.has('/conversation-snapshot/snapshot/preview'))
 })
 
 test('state lists sessions and snapshots without event text', async () => {
@@ -122,14 +121,6 @@ test('state lists sessions and snapshots without event text', async () => {
   assert.equal(subagent.parentSession, 'session-1')
   assert.equal(subagent.isSubagent, true)
   assert.equal(JSON.stringify(result.body).includes('user/message'), false)
-  // Trash metadata carries the newest entries only and the total count.
-  assert.ok(result.body.trashMeta !== undefined)
-  assert.equal(typeof result.body.trashMeta.total, 'number')
-  assert.equal(result.body.trashMeta.truncated, false)
-  assert.equal(result.body.trashMeta.shown, (result.body.trash ?? []).length)
-  // Rollback safety defaults travel to the client.
-  assert.equal(result.body.settings.restoreMaxDelete, 300)
-  assert.equal(result.body.settings.restoreMaxDeleteBytes, 500 * 1024 * 1024)
 })
 
 test('settings round-trip persists', async () => {
@@ -140,17 +131,6 @@ test('settings round-trip persists', async () => {
   const after = await request('GET', '/conversation-snapshot/state')
   assert.equal(after.body.settings.keepDays, 3)
   assert.notEqual(before.body.settings.keepDays, 3)
-})
-
-test('rollback limits round-trip through settings', async () => {
-  const updated = await request('POST', '/conversation-snapshot/settings', {
-    settings: { restoreMaxDelete: 42, restoreMaxDeleteBytes: 1024 * 1024 },
-  }, { 'x-dsh-conversation-snapshot': '1' })
-  assert.equal(updated.status, 200)
-  assert.equal(updated.body.settings.restoreMaxDelete, 42)
-  assert.equal(updated.body.settings.restoreMaxDeleteBytes, 1024 * 1024)
-  const state = await request('GET', '/conversation-snapshot/state')
-  assert.equal(state.body.settings.restoreMaxDelete, 42)
 })
 
 test('POST without the marker header is rejected', async () => {
@@ -195,22 +175,4 @@ test('deleting a conversation cascades its subagent conversations into the trash
   assert.equal(audit.reason, 'delete')
   assert.equal(audit.rootSessionId, 'session-1')
   assert.equal(audit.children.length, 1)
-})
-
-test('rollback preview requires a snapshot id', async () => {
-  const result = await request('POST', '/conversation-snapshot/snapshot/preview', {}, { 'x-dsh-conversation-snapshot': '1' })
-  assert.equal(result.status, 400)
-  assert.equal(result.body.ok, false)
-  assert.match(result.body.error, /快照 id/)
-})
-
-test('trash list returns the newest entries plus page metadata', async () => {
-  const result = await request('GET', '/conversation-snapshot/trash/list')
-  assert.equal(result.status, 200)
-  assert.equal(result.body.ok, true)
-  assert.ok(Array.isArray(result.body.items))
-  assert.ok(result.body.meta.total >= result.body.items.length)
-  assert.equal(result.body.meta.shown, result.body.items.length)
-  assert.equal(typeof result.body.meta.bytes, 'number')
-  for (const row of result.body.items) assert.equal(typeof row.kind, 'string')
 })
