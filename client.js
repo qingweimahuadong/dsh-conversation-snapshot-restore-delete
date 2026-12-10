@@ -41,6 +41,7 @@ window.__ModuleLoader__.load({
       untitledConversationName: '未命名对话（{id}）',
       emptySession: '空对话', ungroupedSession: '未分组', archivedSession: '已归档', liveSession: '打开中',
       colConversation: '对话', colSnapshot: '快照名称', colTrashItem: '内容', colTime: '快照时间', colFiles: '文件', colSize: '占用', colStatus: '状态', colActions: '操作',
+      snapshotIncompleteToast: '有 {count} 份快照不完整：{reason}。不完整的快照回滚时只恢复文件，不删除任何东西。',
       statusReady: '可用', statusPartial: '不完整', statusFailed: '失败', statusRestored: '已还原', statusUndone: '已撤销',
       restoreConfirm: '还原会补回缺失文件、恢复被改文件，把之后新建的文件移入回收站，并删除这份快照对应的对话「{title}」。继续？',
       deleteSnapshotConfirm: '删除这份快照？快照不进入回收站，删除后不能再还原到它。',
@@ -252,6 +253,7 @@ window.__ModuleLoader__.load({
       untitledConversationName: 'Untitled conversation ({id})',
       emptySession: 'empty', ungroupedSession: 'ungrouped', archivedSession: 'archived', liveSession: 'open',
       colConversation: 'Conversation', colSnapshot: 'Snapshot name', colTrashItem: 'Item', colTime: 'Taken', colFiles: 'Files', colSize: 'Size', colStatus: 'Status', colActions: 'Actions',
+      snapshotIncompleteToast: '{count} snapshot(s) are incomplete: {reason}. Rolling back an incomplete snapshot only restores files and deletes nothing.',
       statusReady: 'Ready', statusPartial: 'Partial', statusFailed: 'Failed', statusRestored: 'Restored', statusUndone: 'Undone',
       restoreConfirm: 'Restore puts the working directory back to this snapshot: missing files return, changed files revert, newer files move to trash, and the conversation this snapshot belongs to is deleted: "{title}". Continue?',
       deleteSnapshotConfirm: 'Delete this snapshot? Snapshots do not go to the trash; after deletion it cannot be restored.',
@@ -1699,6 +1701,37 @@ window.__ModuleLoader__.load({
       return jobs
     }
 
+    /** 快照因达到上限等原因不完整时，当场弹出提示，而不是只在列表里标一个“不完整”。 */
+    function notifyIncompleteSnapshots(snapshots) {
+      const KEY = 'dsh-conversation-snapshot:notified-partial'
+      const list = Array.isArray(snapshots) ? snapshots : []
+      let seen = []
+      try {
+        const raw = sessionStorage.getItem(KEY)
+        if (raw !== null) seen = JSON.parse(raw)
+      } catch {
+        seen = []
+      }
+      if (!Array.isArray(seen)) seen = []
+      const fresh = []
+      for (const row of list) {
+        if (row === null || typeof row !== 'object' || row.status !== 'partial') continue
+        if (seen.includes(row.id)) continue
+        seen.push(row.id)
+        fresh.push(row)
+      }
+      if (fresh.length === 0) return
+      try {
+        sessionStorage.setItem(KEY, JSON.stringify(seen.slice(-100)))
+      } catch {
+        /* 存储不可用时每次刷新都会提示一次，可以接受 */
+      }
+      const reason = Array.isArray(fresh[0].warnings) && fresh[0].warnings.length > 0
+        ? String(fresh[0].warnings[0])
+        : T.statusPartial
+      toast(format(T.snapshotIncompleteToast, { count: fresh.length, reason }), 'error')
+    }
+
     function SettingsPage() {
       const [tab, setTab] = React.useState('snapshots')
       const [state, setState] = React.useState(null)
@@ -1711,6 +1744,7 @@ window.__ModuleLoader__.load({
         try {
           const next = await api('/state')
           setState(next)
+          notifyIncompleteSnapshots(next?.snapshots)
           setError('')
         } catch (loadError) {
           setError(loadError?.message ?? String(loadError))

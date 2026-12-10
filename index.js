@@ -372,6 +372,7 @@ class Runtime {
       restoredAt: row.restoredAt ?? null,
       undoneAt: row.undoneAt ?? null,
       verify: row.verify ?? null,
+      warnings: Array.isArray(row.warnings) ? row.warnings.slice(0, 5).map(item => String(item)) : [],
     }))
   }
 
