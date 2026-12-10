@@ -1,22 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 process.env.DSH_HOME = await mkdtemp(join(tmpdir(), 'dsh-cs-home-'))
 
 const { Store } = await import('../lib/store.js')
 const { Jobs } = await import('../lib/jobs.js')
-const { captureSnapshot, restoreSnapshot } = await import('../lib/snapshot.js')
+const { captureSnapshot, restoreSnapshot, previewRestore } = await import('../lib/snapshot.js')
 const { walkTree } = await import('../lib/walk.js')
 const { descendantsOf, extractTraces, ownershipFor } = await import('../lib/sessions.js')
 const { buildDeletionPlan } = await import('../lib/scan.js')
 const { cleanupDescendants, purgeDescendants, undoSession } = await import('../lib/purge.js')
-const { inside, resolveInside, sha256, isPluginPath, pluginRoot } = await import('../lib/util.js')
+const {
+  inside, resolveInside, sha256, isPluginPath, pluginRoot, protectedRoots, isProtectedPath,
+  normalizePath, workspaceKey, pruneEmptyParents,
+} = await import('../lib/util.js')
 const { restoreAssets } = await import('../lib/backup.js')
+const { resolveRootSessionId, parseRecord } = await import('../lib/changes.js')
+const { Attribution, WorkspaceWatchers } = await import('../lib/watch.js')
+const {
+  diffLines, remapSegs, commentStyle, formatRanges, LineLedger, MAX_LINE_BYTES,
+} = await import('../lib/lines.js')
 
 const fakeCtx = { get: () => undefined, emit: () => {} }
 
@@ -141,18 +149,26 @@ test('snapshot capture and restore round-trips files', async () => {
   const record = await captureSnapshot(fakeCtx, store, jobs, session, { reason: 'test' })
   assert.ok(record !== null)
   assert.equal(record.status, 'ready')
+  assert.equal(record.ledgerEra, true)
   assert.ok(record.files >= 2)
   assert.ok(!existsSync(join(store.root, 'manifests', `${record.id}.json`)) === false)
 
   await writeFile(join(root, 'a.txt'), 'changed-a')
   await rm(join(root, 'sub', 'b.txt'))
   await writeFile(join(root, 'created.txt'), 'new-file')
+  // 新版快照按账本归属回滚：测试里手动补上「本对话改过/新建」的记录。
+  const now = Date.now()
+  await (await store.changes.ledger(root)).append([
+    { t: now, p: 'a.txt', s: 'session-test', o: 'm', h: '', z: 9 },
+    { t: now, p: 'created.txt', s: 'session-test', o: 'c', h: '', z: 8 },
+  ])
 
-  const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, { deleteCreated: true })
+  const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
   assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'original-a')
   assert.equal(await readFile(join(root, 'sub', 'b.txt'), 'utf8'), 'original-b')
   assert.equal(existsSync(join(root, 'created.txt')), false)
   assert.equal(report.verified, true)
+  assert.equal(report.deleted.length, 1)
   await rm(root, { recursive: true, force: true })
 })
 
@@ -412,6 +428,10 @@ test('snapshot rollback deletes the subagent conversations too', async () => {
     const record = await captureSnapshot(fakeCtx, store, jobs, session, { reason: 'test' })
     assert.ok(record !== null)
     await writeFile(join(cwd, 'created-after.txt'), 'created after snapshot')
+    // 新版快照按账本归属回滚：补上「本对话新建了这个文件」的记录。
+    await (await store.changes.ledger(cwd)).append([
+      { t: Date.now(), p: 'created-after.txt', s: 'session-main', o: 'c', h: '', z: 22 },
+    ])
     const rows = [
       { id: 'session-main', cwd, createdAt: Date.now() - 3000, origin: null, parentSession: null },
       { id: 'session-child', cwd, createdAt: Date.now() - 2000, origin: 'subagent', parentSession: 'session-main' },
@@ -795,3 +815,834 @@ test('client UI nests subagent conversations in the dropdown and groups the tras
     else Object.defineProperty(globalThis, 'navigator', previousNavigator)
   }
 })
+
+// ── 变更账本 / 监听归属 / 按归属回滚 / 行级回滚 / 受保护目录 ────────────────
+
+/** 假 host：同时提供 agents 与 sessionPersistence，供监听/账本测试用。 */
+function hostCtx(rows, agents = []) {
+  const list = Array.isArray(agents) ? agents : []
+  return {
+    get(name) {
+      if (name === 'agents') {
+        return {
+          list: () => list,
+          get: id => list.find(agent => agent.id === id),
+        }
+      }
+      if (name === 'sessionPersistence') {
+        return {
+          list: async () => (Array.isArray(rows) ? rows : []).map(row => ({ header: row, sizeBytes: 1 })),
+          open: async () => ({ read: async () => ({ events: [] }), close: async () => {} }),
+        }
+      }
+      return undefined
+    },
+    emit() {},
+  }
+}
+
+/** 在临时工作区里拍一份快照，返回 { root, store, jobs, record }。 */
+async function snapshotWorkspace(extraFiles = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-cs-ledger-ws-'))
+  await writeFile(join(root, 'a.txt'), 'orig-a')
+  await writeFile(join(root, 'b.txt'), 'orig-b')
+  for (const [name, content] of Object.entries(extraFiles)) await writeFile(join(root, name), content)
+  const store = new Store(fakeCtx)
+  await store.open()
+  const jobs = new Jobs()
+  const session = { header: { id: 'session-main', cwd: root, createdAt: Date.now() } }
+  const record = await captureSnapshot(fakeCtx, store, jobs, session, { reason: 'test' })
+  assert.ok(record !== null)
+  return { root, store, jobs, record }
+}
+
+test('change ledger loads, keeps the last writer, marks shared and skips corrupt lines', async () => {
+  await withTempHome(async (home) => {
+    const ws = await mkdtemp(join(tmpdir(), 'dsh-cs-ledger-'))
+    const store = new Store(fakeCtx)
+    await store.open()
+    const ledger = await store.changes.ledger(ws)
+    await ledger.append([
+      { t: 1000, p: 'src/a.js', s: 'session-main', o: 'c', h: 'aa', z: 10 },
+      { t: 2000, p: 'src/a.js', s: 'session-child', o: 'm', h: 'bb', z: 11 },
+      { t: 3000, p: 'notes.md', s: 'session-main', o: 'm', h: 'cc', z: 5 },
+    ])
+    const dir = join(home, 'conversation-snapshot', 'changes')
+    const shards = (await readdir(dir)).filter(name => name.endsWith('.jsonl'))
+    assert.equal(shards.length, 1)
+    assert.match(shards[0], /^[0-9a-f]{16}-\d{4}-\d{2}-\d{2}\.jsonl$/)
+    // 插入一行坏 JSON，模拟写一半崩溃：加载时要跳过。
+    await writeFile(join(dir, shards[0]), `${await readFile(join(dir, shards[0]), 'utf8')}{broken json\n`)
+    const store2 = new Store(fakeCtx) // 新 store = 模拟重启
+    await store2.open()
+    const loaded = await store2.changes.ledger(ws)
+    assert.equal(loaded.loaded, true)
+    const entry = loaded.info('src/a.js')
+    assert.equal(entry.s, 'session-child')
+    assert.equal(entry.shared, true)
+    assert.equal(loaded.info('notes.md').o, 'm')
+    assert.equal(loaded.hasRecordsFor(['session-main']), true)
+    assert.deepEqual(loaded.sessionsFor('src/a.js').sort(), ['session-child', 'session-main'])
+    assert.deepEqual(loaded.ownedPaths(['session-child']), [])
+    assert.equal(parseRecord({ p: 'x', s: 'y', o: '?' }).o, 'm')
+    assert.equal(parseRecord({ p: '', s: 'y' }), null)
+    await rm(ws, { recursive: true, force: true })
+  })
+})
+
+test('change ledger trims oldest records over its byte budget and logs a notice', async () => {
+  await withTempHome(async () => {
+    const ws = await mkdtemp(join(tmpdir(), 'dsh-cs-ledger-trim-'))
+    const store = new Store(fakeCtx)
+    await store.open()
+    store.index.settings.ledgerMaxBytes = 3000
+    const ledger = await store.changes.ledger(ws)
+    const rows = []
+    for (let index = 0; index < 120; index += 1) {
+      rows.push({
+        t: 1000 + index,
+        p: `f-${String(index).padStart(3, '0')}.txt`,
+        s: 'session-main',
+        o: 'c',
+        h: 'h'.repeat(32),
+        z: index,
+      })
+    }
+    await ledger.append(rows)
+    assert.equal(ledger.trimmed, true)
+    assert.ok(ledger.totalBytes <= Math.max(1, Math.floor(3000 * 0.8)) + 32)
+    assert.ok(ledger.index.size > 0 && ledger.index.size < 120)
+    assert.equal(ledger.info('f-000.txt'), undefined)
+    assert.ok(ledger.info('f-119.txt') !== undefined)
+    const log = await readFile(join(store.root, 'plugin.log'), 'utf8').catch(() => '')
+    assert.ok(log.includes('ledger full'))
+    await rm(ws, { recursive: true, force: true })
+  })
+})
+
+test('subagent sessions resolve to their root conversation with cycle safety', () => {
+  const byId = new Map([
+    ['main', { origin: null, parentSession: null }],
+    ['child', { origin: 'subagent', parentSession: 'main' }],
+    ['grand', { origin: 'subagent', parentSession: 'child' }],
+    ['loop-a', { origin: 'subagent', parentSession: 'loop-b' }],
+    ['loop-b', { origin: 'subagent', parentSession: 'loop-a' }],
+  ])
+  assert.equal(resolveRootSessionId(byId, 'grand'), 'main')
+  assert.equal(resolveRootSessionId(byId, 'main'), 'main')
+  assert.equal(resolveRootSessionId(byId, 'child'), 'main')
+  assert.ok(['loop-a', 'loop-b'].includes(resolveRootSessionId(byId, 'loop-a')))
+  assert.equal(resolveRootSessionId(byId, 'missing'), 'missing')
+  assert.equal(resolveRootSessionId(byId, ''), '')
+})
+
+test('end-grace ends after the configured seconds and 0 means strict running only', () => {
+  let clock = 1000
+  const attribution = new Attribution({ graceSeconds: () => 120, now: () => clock })
+  attribution.update('ws', ['session-main'])
+  clock = 2000
+  attribution.update('ws', [])
+  assert.deepEqual(attribution.ownersFor('ws'), ['session-main'])
+  clock = 2000 + 120_000
+  assert.deepEqual(attribution.ownersFor('ws'), [])
+  const strictClock = { value: 5000 }
+  const strict = new Attribution({ graceSeconds: () => 0, now: () => strictClock.value })
+  strict.update('ws', ['session-main'])
+  strictClock.value = 5001
+  strict.update('ws', [])
+  assert.deepEqual(strict.ownersFor('ws'), [])
+  strictClock.value = 5002
+  strict.update('ws', ['a', 'b'])
+  assert.deepEqual(strict.ownersFor('ws').sort(), ['a', 'b'])
+})
+
+test('watcher records hash, size, op and the resolved root conversation', async () => {
+  await withTempHome(async () => {
+    const ws = await mkdtemp(join(tmpdir(), 'dsh-cs-watch-'))
+    const store = new Store(fakeCtx)
+    await store.open()
+    const file = join(ws, 'created.txt')
+    await writeFile(file, 'hello watch')
+    const rows = [
+      { id: 'session-main', cwd: ws, createdAt: 1, origin: null, parentSession: null },
+      { id: 'session-child', cwd: ws, createdAt: 2, origin: 'subagent', parentSession: 'session-main' },
+    ]
+    const agents = [{ id: 'session-child', status: 'running', session: { header: rows[1] } }]
+    const ctx = hostCtx(rows, agents)
+    const watcher = new WorkspaceWatchers({ ctx, store })
+    const key = workspaceKey(ws)
+    watcher.watchers.set(key, { root: ws, watcher: { close() {} }, paused: false })
+    try {
+      await watcher.record(ws, key, [file])
+      const ledger = await store.changes.ledger(ws)
+      const entry = ledger.info('created.txt')
+      assert.ok(entry !== undefined)
+      assert.equal(entry.s, 'session-main')
+      assert.equal(entry.o, 'c')
+      assert.equal(entry.z, Buffer.byteLength('hello watch'))
+      assert.equal(entry.h, sha256(Buffer.from('hello watch')))
+      // 宽限期设为 0（严格只认正在跑）+ 没有 running：不记账。
+      store.index.settings.ledgerGraceSeconds = 0
+      watcher.attribution.update(key, [])
+      const before = ledger.index.size
+      await watcher.record(ws, key, [file])
+      assert.equal(ledger.index.size, before)
+      // 宽限期内的变化仍记在刚结束的会话名下。
+      store.index.settings.ledgerGraceSeconds = 120
+      const graceFile = join(ws, 'grace.txt')
+      await writeFile(graceFile, 'grace')
+      watcher.attribution.update(key, ['session-main'])
+      watcher.attribution.update(key, [])
+      await watcher.record(ws, key, [graceFile])
+      const ledger2 = await store.changes.ledger(ws)
+      assert.equal(ledger2.info('grace.txt').s, 'session-main')
+      // 忽略规则：快照 excludes、DSH_HOME 内部、插件自身目录。
+      assert.equal(watcher.ignored('node_modules/dep.js', join(ws, 'node_modules', 'dep.js')), true)
+      assert.equal(watcher.ignored('.git/config', join(ws, '.git', 'config')), true)
+      assert.equal(watcher.ignored('src/app.js', join(ws, 'src', 'app.js')), false)
+      assert.equal(watcher.ignored('plugin.js', join(pluginRoot(), 'plugin.js')), true)
+    } finally {
+      await watcher.stop()
+      await rm(ws, { recursive: true, force: true })
+    }
+  })
+})
+
+test('rollback deletes only files attributed to this conversation tree', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    const ledger = await store.changes.ledger(root)
+    const now = Date.now()
+    await ledger.append([
+      { t: now, p: 'own.txt', s: 'session-main', o: 'c', h: '', z: 3 },
+      { t: now, p: 'other.txt', s: 'session-other', o: 'c', h: '', z: 5 },
+      { t: now, p: 'shared.txt', s: 'session-main', o: 'c', h: '', z: 6 },
+      { t: now + 1, p: 'shared.txt', s: 'session-other', o: 'm', h: '', z: 6 },
+      { t: now, p: 'a.txt', s: 'session-main', o: 'm', h: '', z: 9 },
+      { t: now, p: 'b.txt', s: 'session-other', o: 'm', h: '', z: 9 },
+      { t: now, p: 'gone.txt', s: 'session-main', o: 'c', h: '', z: 4 },
+    ])
+    await writeFile(join(root, 'own.txt'), 'own')
+    await writeFile(join(root, 'other.txt'), 'other')
+    await writeFile(join(root, 'shared.txt'), 'shared')
+    await writeFile(join(root, 'unowned.txt'), 'unowned')
+    await writeFile(join(root, 'a.txt'), 'changed-a')
+    await writeFile(join(root, 'b.txt'), 'changed-b')
+    const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+    assert.equal(report.oldSnapshot, false)
+    assert.equal(report.legacy, false)
+    assert.equal(existsSync(join(root, 'own.txt')), false)
+    assert.equal(existsSync(join(root, 'other.txt')), true)
+    assert.equal(existsSync(join(root, 'shared.txt')), true)
+    assert.equal(existsSync(join(root, 'unowned.txt')), true)
+    assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'orig-a')
+    assert.equal(await readFile(join(root, 'b.txt'), 'utf8'), 'changed-b')
+    assert.equal(report.deleted.length, 1)
+    assert.equal(report.restored.length, 1)
+    assert.ok(report.shared.includes('shared.txt'))
+    assert.ok(report.unowned.includes('unowned.txt'))
+    assert.ok(report.keptByOthers.some(row => row.rel === 'b.txt'))
+    assert.ok(report.keptByOthers.some(row => row.rel === 'other.txt'))
+    assert.equal(report.errors.length, 0)
+    const trash = await store.trashList()
+    assert.equal(trash.filter(row => row.kind === 'restore-created').length, 1)
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('old snapshots default to restore-only; legacy needs policy plus explicit ack', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    // 模拟旧版本拍的快照：记录上没有 ledgerEra。
+    await store.patchSnapshot(record.id, { ledgerEra: undefined })
+    await writeFile(join(root, 'created-after.txt'), 'created after')
+    const first = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+    assert.equal(first.oldSnapshot, true)
+    assert.equal(first.policy, 'restore-only')
+    assert.equal(first.legacy, false)
+    assert.equal(first.deleted.length, 0)
+    assert.ok(first.unowned.includes('created-after.txt'))
+    assert.equal(existsSync(join(root, 'created-after.txt')), true)
+    // 设置了 legacy-delete 但这次没有勾选 legacyAck：仍然只恢复。
+    await store.updateSettings({ oldSnapshotPolicy: 'legacy-delete' })
+    const second = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+    assert.equal(second.legacy, false)
+    assert.equal(second.deleted.length, 0)
+    assert.equal(existsSync(join(root, 'created-after.txt')), true)
+    // 带 deleteCreated / legacyDelete 但没 legacyAck：服务端拒绝（不能被旧参数绕过）。
+    await assert.rejects(
+      () => restoreSnapshot(fakeCtx, store, jobs, record.id, { legacyDelete: true }),
+      /二次确认/,
+    )
+    await assert.rejects(
+      () => restoreSnapshot(fakeCtx, store, jobs, record.id, { deleteCreated: true }),
+      /二次确认/,
+    )
+    // 策略 + 显式 legacyAck 才按旧版时间窗删除。
+    const third = await restoreSnapshot(fakeCtx, store, jobs, record.id, { legacyAck: true })
+    assert.equal(third.legacy, true)
+    assert.equal(third.deleted.length, 1)
+    assert.equal(existsSync(join(root, 'created-after.txt')), false)
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('line ledger tracks per-line ownership and cuts only own lines with backup and marker', async () => {
+  await withTempHome(async () => {
+    const ws = await mkdtemp(join(tmpdir(), 'dsh-cs-lines-'))
+    const store = new Store(fakeCtx)
+    await store.open()
+    const lines = await store.changes.lineLedger(ws)
+    const abs = join(ws, 'app.js')
+    await writeFile(abs, 'line1\nline2\nline3\n')
+    await lines.note({ rel: 'app.js', abs, op: 'c', owners: ['session-main'], size: 18 })
+    assert.deepEqual(lines.rangesFor('app.js', ['session-main']), [{ from: 1, to: 3 }])
+    await writeFile(abs, 'line1\nline2\nline3\nline4\n')
+    await lines.note({ rel: 'app.js', abs, op: 'm', owners: ['session-main'], size: 24 })
+    assert.deepEqual(lines.rangesFor('app.js', ['session-main']), [{ from: 1, to: 4 }])
+    // 另一个对话插入一行：那行归它，其余仍归本对话。
+    await writeFile(abs, 'line1\nother-line\nline2\nline3\nline4\n')
+    await lines.note({ rel: 'app.js', abs, op: 'm', owners: ['session-other'], size: 35 })
+    const mainRanges = lines.rangesFor('app.js', ['session-main'])
+    assert.deepEqual(lines.rangesFor('app.js', ['session-other']), [{ from: 2, to: 2 }])
+    assert.equal(mainRanges.length, 2)
+    const result = await lines.rollback({
+      rel: 'app.js', abs, ownerIds: ['session-main'], sessionId: 'session-main',
+    })
+    assert.equal(result.ok, true)
+    assert.equal(result.cut, 2)
+    assert.ok(result.backupPath.endsWith('.bak'))
+    assert.ok(result.backupPath.includes('.rollback-'))
+    assert.equal(existsSync(result.backupPath), true)
+    const next = await readFile(abs, 'utf8')
+    assert.ok(next.includes('other-line'))
+    assert.ok(next.includes('// 删除于回滚（对话 main'))
+    assert.ok(next.includes('备份'))
+    assert.deepEqual(lines.recordFor('app.js').segs, [])
+    // 持久化后重载仍然能读回结构完整的 JSON。
+    await lines.flush()
+    const store2 = new Store(fakeCtx)
+    await store2.open()
+    const reloaded = await store2.changes.lineLedger(ws)
+    assert.equal(reloaded.recordFor('app.js').reset, 'rollback')
+    await rm(ws, { recursive: true, force: true })
+  })
+})
+
+test('line rollback backs up but never cuts unsupported formats and helper diff works', async () => {
+  await withTempHome(async () => {
+    const ws = await mkdtemp(join(tmpdir(), 'dsh-cs-lines-json-'))
+    const store = new Store(fakeCtx)
+    await store.open()
+    const lines = await store.changes.lineLedger(ws)
+    const abs = join(ws, 'data.json')
+    const original = '{"a": 1}\n'
+    await writeFile(abs, original)
+    await lines.note({ rel: 'data.json', abs, op: 'c', owners: ['session-main'], size: Buffer.byteLength(original) })
+    const result = await lines.rollback({
+      rel: 'data.json', abs, ownerIds: ['session-main'], sessionId: 'session-main',
+    })
+    assert.equal(result.ok, true)
+    assert.equal(result.cut, 0)
+    assert.equal(result.reason, 'unsupported-format')
+    assert.equal(existsSync(result.backupPath), true)
+    assert.equal(await readFile(abs, 'utf8'), original)
+    assert.equal(commentStyle('a.js').prefix, '//')
+    assert.equal(commentStyle('a.py').prefix, '#')
+    assert.equal(commentStyle('a.html').kind, 'block')
+    assert.equal(commentStyle('a.json'), null)
+    assert.equal(formatRanges([{ from: 12, to: 17 }, { from: 40, to: 42 }]), '12-17、40-42')
+    const ops = diffLines(['a', 'b', 'c'], ['a', 'x', 'b', 'c'])
+    assert.ok(Array.isArray(ops))
+    assert.deepEqual(remapSegs([{ from: 1, to: 3, s: 'A' }], ops, 'B'), [
+      { from: 1, to: 1, s: 'A' },
+      { from: 2, to: 2, s: 'B' },
+      { from: 3, to: 4, s: 'A' },
+    ])
+    assert.ok(MAX_LINE_BYTES >= 2 * 1024 * 1024)
+    await rm(ws, { recursive: true, force: true })
+  })
+})
+
+test('protected roots cover profile link/file targets and the profiles directory', async () => {
+  await withTempHome(async (home) => {
+    const profileDir = join(home, 'profiles', 'desktop')
+    await mkdir(profileDir, { recursive: true })
+    await writeFile(join(profileDir, 'package.json'), JSON.stringify({
+      dependencies: {
+        'linked-plugin': 'link:D:/dshworkpatition/dsh-approval-brief',
+        'local-plugin': 'file:../local-plugin',
+        'registry-plugin': '1.2.3',
+      },
+    }))
+    const roots = protectedRoots({ force: true })
+    const lower = value => value.toLowerCase()
+    assert.ok(roots.some(root => lower(root) === lower(normalizePath(join(home, 'profiles')))))
+    assert.ok(roots.some(root => lower(root) === lower(resolve('D:/dshworkpatition/dsh-approval-brief'))))
+    assert.ok(roots.some(root => lower(root) === lower(resolve(profileDir, '../local-plugin'))))
+    assert.equal(isProtectedPath(join(home, 'profiles', 'desktop', 'package.json')), true)
+    assert.equal(isProtectedPath(resolve('D:/dshworkpatition/dsh-approval-brief', 'src', 'index.js')), true)
+    assert.equal(isProtectedPath(resolve('D:/dshworkpatition/other', 'file.js')), false)
+    // mklink /J 安装方式：profiles/<p>/node_modules/<plugin> 是 junction/symlink，
+    // 也要把链接目标的真实目录加入受保护清单。
+    const modulesDir = join(profileDir, 'node_modules')
+    await mkdir(modulesDir, { recursive: true })
+    const linkedTarget = await mkdtemp(join(tmpdir(), 'dsh-cs-protected-target-'))
+    await mkdir(join(linkedTarget, 'src'), { recursive: true })
+    await writeFile(join(linkedTarget, 'src', 'index.js'), 'source')
+    const linkPath = join(modulesDir, 'linked-by-junction')
+    let linked = false
+    try {
+      await symlink(linkedTarget, linkPath, 'junction')
+      linked = true
+    } catch {
+      linked = false // 沙箱不支持创建 junction 时跳过这条断言
+    }
+    if (linked) {
+      const withLinks = protectedRoots({ force: true })
+      assert.ok(withLinks.some(root => lower(root) === lower(normalizePath(linkedTarget))))
+      assert.equal(isProtectedPath(join(linkedTarget, 'src', 'index.js')), true)
+      // junction 用 rmdir 摘掉（不跟随、不碰目标），避免递归清理误入目标目录。
+      try {
+        await rmdir(linkPath)
+      } catch {
+        /* 清理失败不影响断言 */
+      }
+    }
+    await rm(linkedTarget, { recursive: true, force: true })
+    await rm(join(home, 'profiles'), { recursive: true, force: true })
+  })
+})
+
+test('restore preview reports counts and large deletions need a second confirmation', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    const ledger = await store.changes.ledger(root)
+    const now = Date.now()
+    const rows = [1, 2, 3].map(index => (
+      { t: now, p: `src/file-${index}.js`, s: 'session-main', o: 'c', h: '', z: 2 }
+    ))
+    await ledger.append(rows)
+    await mkdir(join(root, 'src'), { recursive: true })
+    for (const index of [1, 2, 3]) await writeFile(join(root, 'src', `file-${index}.js`), `x${index}`)
+    await store.updateSettings({ restoreWarnFiles: 2 })
+    const preview = await previewRestore(fakeCtx, store, record.id, {})
+    assert.equal(preview.counts.delete, 3)
+    assert.equal(preview.counts.restore, 0)
+    assert.equal(preview.counts.protected, 0)
+    assert.equal(preview.needsWarn, true)
+    assert.equal(preview.warnFiles, 2)
+    assert.equal(preview.groups.length, 1)
+    assert.equal(preview.groups[0].dir, 'src')
+    assert.equal(preview.groups[0].files.length, 3)
+    assert.equal(preview.lineRollbackEnabled, false)
+    await assert.rejects(
+      () => restoreSnapshot(fakeCtx, store, jobs, record.id, {}),
+      /再次确认/,
+    )
+    assert.equal(existsSync(join(root, 'src', 'file-1.js')), true)
+    const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, { acknowledgeDelete: true })
+    assert.equal(report.deleted.length, 3)
+    assert.equal(existsSync(join(root, 'src', 'file-1.js')), false)
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('deletion plan skips protected link targets and counts them', async () => {
+  await withTempHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'dsh-cs-protected-ws-'))
+    const own = join(cwd, 'own.txt')
+    const protectedTarget = join(cwd, 'linked-plugin')
+    const protectedFile = join(protectedTarget, 'source.js')
+    await mkdir(protectedTarget, { recursive: true })
+    await writeFile(own, 'own')
+    await writeFile(protectedFile, 'source')
+    const profileDir = join(home, 'profiles', 'desktop')
+    await mkdir(profileDir, { recursive: true })
+    await writeFile(join(profileDir, 'package.json'), JSON.stringify({
+      dependencies: { linked: `link:${protectedTarget}` },
+    }))
+    protectedRoots({ force: true })
+    const now = Date.now()
+    const rows = [{ id: 'session-main', cwd, createdAt: now - 3000, origin: null, parentSession: null }]
+    await seedSessions(home, rows, { 'session-main': '主对话' })
+    const events = {
+      'session-main': [writeEvent(own, now), writeEvent(protectedFile, now)],
+    }
+    const ctx = sessionCtx(rows, events)
+    const store = new Store(ctx)
+    await store.open()
+    const plan = await buildDeletionPlan(ctx, store, 'session-main')
+    assert.ok(plan.files.created.some(row => row.path.toLowerCase() === own.toLowerCase()))
+    assert.equal(plan.files.created.some(row => row.path.toLowerCase() === protectedFile.toLowerCase()), false)
+    assert.equal(plan.protected.length, 1)
+    assert.equal(plan.totals.protected, 1)
+    assert.ok(plan.protected[0].path.toLowerCase().endsWith('source.js'))
+    await rm(cwd, { recursive: true, force: true })
+  })
+})
+
+test('rollback can be stopped and keeps already processed items', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    const ledger = await store.changes.ledger(root)
+    const now = Date.now()
+    const rows = []
+    for (let index = 0; index < 300; index += 1) {
+      rows.push({ t: now, p: `bulk/f-${String(index).padStart(3, '0')}.txt`, s: 'session-main', o: 'c', h: '', z: 2 })
+    }
+    await ledger.append(rows)
+    await mkdir(join(root, 'bulk'), { recursive: true })
+    for (let index = 0; index < 300; index += 1) {
+      await writeFile(join(root, 'bulk', `f-${String(index).padStart(3, '0')}.txt`), 'x')
+    }
+    const promise = restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+    let job = null
+    for (let attempt = 0; attempt < 400 && job === null; attempt += 1) {
+      await new Promise(resolve => setImmediate(resolve))
+      job = jobs.list().find(item => item.status === 'running' && item.kind === 'restore') ?? null
+    }
+    assert.ok(job !== null)
+    assert.equal(jobs.cancel(job.id), true)
+    const report = await promise
+    assert.equal(report.cancelled, true)
+    const finished = jobs.list().find(item => item.kind === 'restore' && item.id === job.id)
+    assert.ok(finished !== undefined)
+    assert.equal(finished.result?.cancelled, true)
+    const left = (await readdir(join(root, 'bulk'))).length
+    assert.ok(left > 0, '已处理的保持、未处理的文件还在')
+    assert.ok(report.deleted.length < 300)
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('preview for an old snapshot reports restore-only and protected count', async () => {
+  await withTempHome(async (home) => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    // 模拟旧版本拍的快照：记录上没有 ledgerEra。
+    await store.patchSnapshot(record.id, { ledgerEra: undefined })
+    await writeFile(join(root, 'made-later.txt'), 'later')
+    const preview = await previewRestore(fakeCtx, store, record.id, {})
+    assert.equal(preview.oldSnapshot, true)
+    assert.equal(preview.policy, 'restore-only')
+    assert.equal(preview.legacyEligible, false)
+    assert.equal(preview.counts.delete, 0)
+    assert.ok(preview.counts.unowned >= 1)
+    // 受保护目录里的路径不参与计数/删除。
+    const profileDir = join(home, 'profiles', 'desktop')
+    await mkdir(profileDir, { recursive: true })
+    await writeFile(join(profileDir, 'package.json'), JSON.stringify({
+      dependencies: { demo: `link:${root}/protected-target` },
+    }))
+    protectedRoots({ force: true })
+    await mkdir(join(root, 'protected-target'), { recursive: true })
+    await writeFile(join(root, 'protected-target', 'keep.js'), 'keep')
+    const second = await previewRestore(fakeCtx, store, record.id, {})
+    assert.ok(second.counts.protected >= 1)
+    assert.equal(second.counts.delete, 0)
+    assert.ok(!second.unownedSample.includes('protected-target/keep.js'))
+    // 场景：账本里有本对话记录后，受保护路径也不会进入删除候选。
+    const ledger = await store.changes.ledger(root)
+    await ledger.append([
+      { t: Date.now(), p: 'protected-target/keep.js', s: 'session-main', o: 'c', h: '', z: 4 },
+    ])
+    const third = await previewRestore(fakeCtx, store, record.id, {})
+    assert.equal(third.counts.delete, 0)
+    assert.ok(third.counts.protected >= 1)
+    await rm(root, { recursive: true, force: true })
+    void jobs
+  })
+})
+
+// ── 审查修复回归：时代标记 / 覆盖不完整 / 哈希校验 / realpath / 运行冲突 ──────
+
+test('new-era snapshot without ledger writes never legacy-deletes other files', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    assert.equal(record.ledgerEra, true)
+    await writeFile(join(root, 'other-created.txt'), 'other work')
+    // 本对话没有任何账本记录；/undo 不得按旧版时间窗把别人的文件删掉。
+    const undone = await undoSession(fakeCtx, store, jobs, record.id)
+    assert.equal(undone.restore.oldSnapshot, false)
+    assert.equal(undone.restore.legacy, false)
+    assert.equal(undone.restore.totals.deleted, 0)
+    assert.equal(undone.restore.deleted.length, 0)
+    assert.equal(existsSync(join(root, 'other-created.txt')), true)
+    assert.equal(await readFile(join(root, 'other-created.txt'), 'utf8'), 'other work')
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('partial snapshot (files skipped from manifest) never deletes anything', async () => {
+  await withTempHome(async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-cs-partial-ws-'))
+    await writeFile(join(root, 'pre.txt'), 'hello')
+    const store = new Store(fakeCtx)
+    await store.open()
+    await store.updateSettings({ maxFileBytes: 1 })
+    const jobs = new Jobs()
+    const session = { header: { id: 'session-main', cwd: root, createdAt: Date.now() } }
+    const record = await captureSnapshot(fakeCtx, store, jobs, session, { reason: 'test' })
+    assert.ok(record !== null)
+    assert.equal(record.status, 'partial')
+    const manifest = await store.readManifest(record.id)
+    assert.equal(manifest.coverage, 'partial')
+    assert.ok(manifest.skippedTotal >= 1)
+    assert.ok(manifest.skipped.some(row => row.rel === 'pre.txt'))
+    await (await store.changes.ledger(root)).append([
+      { t: Date.now(), p: 'pre.txt', s: 'session-main', o: 'm', h: '', z: 5 },
+    ])
+    await writeFile(join(root, 'pre.txt'), 'hello2')
+    const preview = await previewRestore(fakeCtx, store, record.id, {})
+    assert.equal(preview.incomplete, true)
+    assert.equal(preview.counts.delete, 0)
+    const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+    assert.equal(report.incomplete, true)
+    assert.equal(report.totals.deleted, 0)
+    assert.equal(report.deleted.length, 0)
+    assert.equal(await readFile(join(root, 'pre.txt'), 'utf8'), 'hello2')
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('files changed after the ledger record (or last deleted) are kept', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    const ledger = await store.changes.ledger(root)
+    await ledger.append([
+      { t: Date.now(), p: 'changed.txt', s: 'session-main', o: 'c', h: sha256(Buffer.from('v1')), z: 2 },
+      { t: Date.now(), p: 'recreated.txt', s: 'session-main', o: 'd', h: '', z: 0 },
+    ])
+    await writeFile(join(root, 'changed.txt'), 'v2')
+    await writeFile(join(root, 'recreated.txt'), 'recreated after delete')
+    const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+    assert.equal(report.totals.deleted, 0)
+    assert.equal(existsSync(join(root, 'changed.txt')), true)
+    assert.equal(await readFile(join(root, 'changed.txt'), 'utf8'), 'v2')
+    assert.ok(report.changedAfterLedger.some(row => row.rel === 'changed.txt'))
+    assert.ok(report.totals.changedAfterLedger >= 1)
+    // 账本最后一次操作是删除的路径一律不删（即使文件被重建）。
+    assert.equal(existsSync(join(root, 'recreated.txt')), true)
+    assert.equal(await readFile(join(root, 'recreated.txt'), 'utf8'), 'recreated after delete')
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('junction inside the workspace cannot move files outside it', async () => {
+  await withTempHome(async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-cs-junction-ws-'))
+    await writeFile(join(root, 'keep.txt'), 'keep')
+    const outside = await mkdtemp(join(tmpdir(), 'dsh-cs-junction-outside-'))
+    await mkdir(join(outside, 'linked'), { recursive: true })
+    await writeFile(join(outside, 'linked', 'evil.txt'), 'outside')
+    const store = new Store(fakeCtx)
+    await store.open()
+    const jobs = new Jobs()
+    const session = { header: { id: 'session-main', cwd: root, createdAt: Date.now() } }
+    const record = await captureSnapshot(fakeCtx, store, jobs, session, { reason: 'test' })
+    assert.ok(record !== null)
+    const linkPath = join(root, 'linked')
+    let linked = false
+    try {
+      await symlink(join(outside, 'linked'), linkPath, 'junction')
+      linked = true
+    } catch {
+      linked = false
+    }
+    if (linked) {
+      const ledger = await store.changes.ledger(root)
+      await ledger.append([
+        {
+          t: Date.now(),
+          p: 'linked/evil.txt',
+          s: 'session-main',
+          o: 'c',
+          h: sha256(Buffer.from('outside')),
+          z: 7,
+        },
+      ])
+      const preview = await previewRestore(fakeCtx, store, record.id, {})
+      assert.equal(preview.counts.delete, 0)
+      assert.ok(preview.counts.unsafe >= 1)
+      const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+      assert.equal(report.deleted.length, 0)
+      assert.ok(report.totals.unsafe >= 1)
+      assert.equal(await readFile(join(outside, 'linked', 'evil.txt'), 'utf8'), 'outside')
+      try {
+        await rmdir(linkPath)
+      } catch {
+        /* junction 清理失败不影响断言 */
+      }
+    }
+    await rm(root, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  })
+})
+
+test('restore refuses while another conversation runs in the same workspace', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    const rows = [
+      { id: 'session-main', cwd: root, createdAt: Date.now() - 3000, origin: null, parentSession: null },
+      { id: 'session-other', cwd: root, createdAt: Date.now() - 2000, origin: null, parentSession: null },
+    ]
+    const agents = [{ id: 'session-other', status: 'running', session: { header: rows[1] } }]
+    const ctx = hostCtx(rows, agents)
+    await assert.rejects(
+      () => restoreSnapshot(ctx, store, jobs, record.id, {}),
+      /还有对话在运行/,
+    )
+    // 正在运行的恰好是本快照的对话：也拒绝。
+    agents[0].status = 'idle'
+    agents.push({ id: 'session-main', status: 'running', session: { header: rows[0] } })
+    await assert.rejects(
+      () => restoreSnapshot(ctx, store, jobs, record.id, {}),
+      /这个对话正在运行/,
+    )
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('missing files deleted by another conversation are not restored', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    await rm(join(root, 'a.txt'))
+    await (await store.changes.ledger(root)).append([
+      { t: Date.now(), p: 'a.txt', s: 'session-other', o: 'd', h: '', z: 0 },
+    ])
+    const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+    assert.equal(existsSync(join(root, 'a.txt')), false)
+    assert.ok(report.totals.deletedByOthers >= 1)
+    assert.ok(report.deletedByOthers.some(row => row.rel === 'a.txt'))
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('ledger pause buffers concurrent changes and only drops the rollback own writes', async () => {
+  await withTempHome(async () => {
+    const ws = await mkdtemp(join(tmpdir(), 'dsh-cs-pause-ws-'))
+    const touchedFile = join(ws, 'touched-by-rollback.txt')
+    const freeFile = join(ws, 'concurrent-change.txt')
+    await writeFile(touchedFile, 'rollback wrote this')
+    await writeFile(freeFile, 'someone else changed this')
+    const store = new Store(fakeCtx)
+    await store.open()
+    const rows = [{ id: 'session-main', cwd: ws, createdAt: Date.now() - 1000, origin: null, parentSession: null }]
+    const agents = [{ id: 'session-main', status: 'running', session: { header: rows[0] } }]
+    const ctx = hostCtx(rows, agents)
+    const watcher = new WorkspaceWatchers({ ctx, store })
+    const key = workspaceKey(ws)
+    watcher.watchers.set(key, { root: ws, watcher: { close() {} }, paused: false })
+    store.changes.attachWatcher(watcher)
+    try {
+      watcher.pausedBuffer.set(key, new Map([
+        [normalizePath(touchedFile).toLowerCase(), touchedFile],
+        [normalizePath(freeFile).toLowerCase(), freeFile],
+      ]))
+      const ledger = await store.changes.ledger(ws)
+      store.changes.pause(new Set([normalizePath(touchedFile).toLowerCase()]))
+      store.changes.resume()
+      let entry = null
+      for (let attempt = 0; attempt < 300 && entry === null; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        entry = ledger.info('concurrent-change.txt') ?? null
+      }
+      assert.ok(entry !== null, '暂停期间的并发变化要补记')
+      assert.equal(entry.s, 'session-main')
+      assert.equal(ledger.info('touched-by-rollback.txt'), undefined)
+    } finally {
+      store.changes.detachWatcher(watcher)
+      await rm(ws, { recursive: true, force: true })
+    }
+  })
+})
+
+test('cancelled undo keeps the conversation records (sessionDeleted must be false)', async () => {
+  await withTempHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'dsh-cs-cancel-undo-'))
+    const rows = [{ id: 'session-main', cwd, createdAt: Date.now() - 3000, origin: null, parentSession: null }]
+    await seedSessions(home, rows, { 'session-main': '主对话' })
+    await writeFile(join(cwd, 'keep.txt'), 'keep')
+    const store = new Store(fakeCtx)
+    await store.open()
+    const jobs = new Jobs()
+    const session = { header: { id: 'session-main', cwd, createdAt: Date.now() } }
+    const record = await captureSnapshot(fakeCtx, store, jobs, session, { reason: 'test' })
+    assert.ok(record !== null)
+    const ledger = await store.changes.ledger(cwd)
+    const bulk = []
+    for (let index = 0; index < 300; index += 1) {
+      bulk.push({ t: Date.now(), p: `bulk/f-${String(index).padStart(3, '0')}.txt`, s: 'session-main', o: 'c', h: '', z: 1 })
+    }
+    await ledger.append(bulk)
+    await mkdir(join(cwd, 'bulk'), { recursive: true })
+    for (let index = 0; index < 300; index += 1) {
+      await writeFile(join(cwd, 'bulk', `f-${String(index).padStart(3, '0')}.txt`), 'x')
+    }
+    const ctx = sessionCtx(rows)
+    const promise = undoSession(ctx, store, jobs, record.id)
+    let job = null
+    for (let attempt = 0; attempt < 400 && job === null; attempt += 1) {
+      await new Promise(resolve => setImmediate(resolve))
+      job = jobs.list().find(item => item.status === 'running' && item.kind === 'restore') ?? null
+    }
+    assert.ok(job !== null)
+    jobs.cancel(job.id)
+    const undone = await promise
+    assert.equal(undone.restore.cancelled, true)
+    assert.equal(undone.cleanup.cancelled, true)
+    // 取消发生在清理记录之前：会话目录仍然在，路由必须报 sessionDeleted=false。
+    assert.equal(existsSync(join(home, 'sessions', 'proj', 'session-main')), true)
+    const sessionDeleted = undone.restore?.cancelled !== true && undone.cleanup?.cancelled !== true
+    assert.equal(sessionDeleted, false)
+    await rm(cwd, { recursive: true, force: true })
+  })
+})
+
+test('pruneEmptyParents only removes empty directories (non-recursive)', async () => {
+  const outer = await mkdtemp(join(tmpdir(), 'dsh-cs-prune-'))
+  const deep = join(outer, 'a', 'b')
+  await mkdir(deep, { recursive: true })
+  await writeFile(join(deep, 'x.txt'), 'x')
+  await rm(join(deep, 'x.txt'))
+  await pruneEmptyParents(outer, join(deep, 'x.txt'))
+  assert.equal(existsSync(deep), false)
+  assert.equal(existsSync(join(outer, 'a')), false)
+  assert.equal(existsSync(outer), true)
+  // 非空目录不能删。
+  await mkdir(deep, { recursive: true })
+  await writeFile(join(deep, 'keep.txt'), 'keep')
+  await pruneEmptyParents(outer, join(deep, 'gone.txt'))
+  assert.equal(existsSync(deep), true)
+  assert.equal(existsSync(join(deep, 'keep.txt')), true)
+  await rm(outer, { recursive: true, force: true })
+})
+
+test('report totals stay exact when sample lists are truncated', async () => {
+  await withTempHome(async () => {
+    const { root, store, jobs, record } = await snapshotWorkspace()
+    const ledger = await store.changes.ledger(root)
+    const now = Date.now()
+    const total = 405
+    const rows = []
+    for (let index = 0; index < total; index += 1) {
+      rows.push({ t: now, p: `bulk/f-${String(index).padStart(3, '0')}.txt`, s: 'session-main', o: 'c', h: '', z: 1 })
+    }
+    await ledger.append(rows)
+    await mkdir(join(root, 'bulk'), { recursive: true })
+    for (let index = 0; index < total; index += 1) {
+      await writeFile(join(root, 'bulk', `f-${String(index).padStart(3, '0')}.txt`), 'x')
+    }
+    const preview = await previewRestore(fakeCtx, store, record.id, {})
+    assert.equal(preview.counts.delete, total)
+    assert.equal(preview.deleteSample.length, 400)
+    assert.equal(preview.truncated.deletes, true)
+    const report = await restoreSnapshot(fakeCtx, store, jobs, record.id, {})
+    assert.equal(report.totals.deleted, total)
+    assert.equal(report.deleted.length, 400)
+    assert.equal(report.counts.deleted, total)
+    assert.equal(existsSync(join(root, 'bulk')), false)
+    await rm(root, { recursive: true, force: true })
+  })
+})
+

@@ -12,7 +12,8 @@
 import { existsSync } from 'node:fs'
 import { Store, settingsForClient } from './lib/store.js'
 import { Jobs, CancelledError } from './lib/jobs.js'
-import { captureSnapshot, restoreSnapshot, latestUndoableSnapshot } from './lib/snapshot.js'
+import { captureSnapshot, previewRestore, restoreSnapshot, latestUndoableSnapshot } from './lib/snapshot.js'
+import { WorkspaceWatchers } from './lib/watch.js'
 import { buildDeletionPlan } from './lib/scan.js'
 import {
   purgeDescendants, purgeSession, removeEmptyDraft, undoSession,
@@ -20,7 +21,9 @@ import {
 import { listSessions, readTitle, readEvents } from './lib/sessions.js'
 import { createBackup, deleteBackup, listBackups, startRestore, takeRestoreResult } from './lib/backup.js'
 import { suggestSelections, repairItem } from './lib/ai.js'
-import { dshHome, dataDir, errorMessage, normalizePath, readJson, samePath, toNumber, writeJsonAtomic } from './lib/util.js'
+import {
+  dshHome, dataDir, errorMessage, normalizePath, protectedRoots, readJson, samePath, toNumber, writeJsonAtomic,
+} from './lib/util.js'
 
 export const name = 'dsh-conversation-snapshot-restore-delete'
 export const inject = ['webServer']
@@ -88,6 +91,62 @@ function hasSessionContent(events) {
   })
 }
 
+/** 回滚计数：一律用服务端的总量计数器，不用被截断的样本数组长度。 */
+function restoreCounts(report) {
+  const totals = report?.totals ?? {}
+  return {
+    restored: totals.restored ?? report.restored?.length ?? 0,
+    deleted: totals.deleted ?? report.deleted?.length ?? 0,
+    shared: totals.shared ?? report.shared?.length ?? 0,
+    unowned: totals.unowned ?? report.unowned?.length ?? 0,
+    protected: totals.protected ?? report.protectedCount ?? 0,
+    keptOther: totals.keptOther ?? report.keptByOthers?.length ?? 0,
+    deletedByOthers: totals.deletedByOthers ?? report.deletedByOthers?.length ?? 0,
+    changedAfterLedger: totals.changedAfterLedger ?? report.changedAfterLedger?.length ?? 0,
+    unsafe: totals.unsafe ?? report.unsafe?.length ?? 0,
+    incomplete: report.incomplete === true ? 1 : 0,
+    lines: totals.linesCut ?? report.lines?.cut?.length ?? 0,
+    linesBackupOnly: totals.linesBackupOnly ?? report.lines?.backupOnly?.length ?? 0,
+    linesFailed: totals.linesFailed ?? report.lines?.failed?.length ?? 0,
+    mismatched: totals.mismatched ?? report.mismatched?.length ?? 0,
+    errors: totals.errors ?? report.errors?.length ?? 0,
+  }
+}
+
+/** 回滚结果的 UI 载荷：计数 + 保留清单 + 行级结果。 */
+function restorePayload(report) {
+  return {
+    counts: restoreCounts(report),
+    verified: report.verified,
+    cancelled: report.cancelled === true,
+    oldSnapshot: report.oldSnapshot === true,
+    incomplete: report.incomplete === true,
+    legacy: report.legacy === true,
+    keptByOthers: report.keptByOthers,
+    deletedByOthers: report.deletedByOthers,
+    changedAfterLedger: report.changedAfterLedger,
+    unsafe: report.unsafe,
+    warnings: report.warnings,
+    shared: report.shared,
+    unowned: report.unowned,
+    lines: report.lines,
+  }
+}
+
+/**
+ * 回滚请求的公共选项。
+ *
+ * `deleteCreated` 不再能触发老快照的旧版删除：旧版删除只能由
+ * 设置 oldSnapshotPolicy='legacy-delete' + 请求显式 legacyAck=true 进入。
+ */
+function restoreOptions(body) {
+  return {
+    legacyAck: body?.legacyAck === true,
+    lineRollback: body?.lineRollback,
+    acknowledgeDelete: body?.acknowledgeDelete === true,
+  }
+}
+
 class Runtime {
   constructor(ctx) {
     this.ctx = ctx
@@ -102,6 +161,7 @@ class Runtime {
     this.started = false
     this.lastRestore = null
     this.hooks = []
+    this.watcher = null
   }
 
   async start() {
@@ -118,6 +178,7 @@ class Runtime {
       this.lastRestore = null
     }
     this.installHooks()
+    this.installWatcher()
     this.timer = setInterval(() => { void this.sweep() }, 30 * 60 * 1000)
     this.timer.unref?.()
     this.draftTimer = setInterval(() => { void this.watchEmptyDrafts() }, 4000)
@@ -131,6 +192,11 @@ class Runtime {
     if (this.draftTimer !== null) clearInterval(this.draftTimer)
     this.draftTimer = null
     this.draftCandidates.clear()
+    if (this.watcher !== null) {
+      void this.watcher.stop().catch(() => {})
+      this.watcher = null
+    }
+    void this.store.changes?.close?.().catch?.(() => {})
     for (const dispose of this.hooks) {
       try {
         dispose()
@@ -139,6 +205,21 @@ class Runtime {
       }
     }
     this.hooks = []
+  }
+
+  /** 变更账本监听：对已建过快照的工作区挂 fs.watch；异常只警告，不影响其它功能。 */
+  installWatcher() {
+    if (this.watcher !== null) return
+    if (this.store.settings.enabled !== true) return
+    try {
+      this.watcher = new WorkspaceWatchers({ ctx: this.ctx, store: this.store })
+      void this.watcher.start().catch((error) => {
+        void this.store.log(`watcher start: ${errorMessage(error)}`)
+      })
+    } catch (error) {
+      this.watcher = null
+      void this.store.log(`watcher init: ${errorMessage(error)}`)
+    }
   }
 
   installHooks() {
@@ -212,6 +293,12 @@ class Runtime {
     if (this.pendingSnapshots.has(id)) return this.pendingSnapshots.get(id)
     const promise = (this.openPromise ?? Promise.resolve())
       .then(() => captureSnapshot(this.ctx, this.store, this.jobs, session, { reason }))
+      .then((record) => {
+        if (record !== null && this.watcher !== null && typeof record.workspacePath === 'string') {
+          void this.watcher.ensureWorkspace(record.workspacePath).catch(() => {})
+        }
+        return record
+      })
       .catch(() => null)
       .finally(() => { this.pendingSnapshots.delete(id) })
     this.pendingSnapshots.set(id, promise)
@@ -291,6 +378,18 @@ class Runtime {
   async state() {
     const settings = settingsForClient(this.store.settings)
     const sessions = await this.sessionsForUi()
+    let ledger = null
+    try {
+      ledger = this.store.changes?.stats?.() ?? null
+    } catch {
+      ledger = null
+    }
+    let protectedList = []
+    try {
+      protectedList = protectedRoots().slice(0, 200)
+    } catch {
+      protectedList = []
+    }
     return {
       ok: true,
       version: '0.1.0',
@@ -307,11 +406,29 @@ class Runtime {
       dataDir: this.store.root,
       backupRoot: this.store.settings.backupRoot,
       autoCleanupHours: this.store.settings.emptyHours,
+      ledger,
+      protectedRoots: protectedList,
+    }
+  }
+
+  /** 回滚/删除期间暂停账本，避免把插件自己的写/删记到对话名下。 */
+  /**
+   * 回滚/删除期间暂停账本。`fn` 收到一个 touched 集合：把本次操作自己写入/
+   * 删除的绝对路径加进去（小写），监听器恢复时只丢弃这些，其它并发变化补记。
+   */
+  async withLedgerPaused(fn) {
+    const changes = this.store.changes
+    const touched = new Set()
+    changes?.pause?.(touched)
+    try {
+      return await fn(touched)
+    } finally {
+      changes?.resume?.()
     }
   }
 
   /** Undo the newest conversation of a workspace (context-menu action). */
-  async undoWorkspace(workspacePath) {
+  async undoWorkspace(workspacePath, options = {}) {
     const workspace = typeof workspacePath === 'string' ? workspacePath : ''
     const snapshot = latestUndoableSnapshot(this.store, workspace)
     if (snapshot === null) throw new Error('没有可撤销的新对话')
@@ -320,7 +437,7 @@ class Runtime {
     if (session !== undefined && await this.isLive(snapshot.sessionId)) {
       await this.ensureStopped(snapshot.sessionId)
     }
-    return undoSession(this.ctx, this.store, this.jobs, snapshot.id)
+    return undoSession(this.ctx, this.store, this.jobs, snapshot.id, options)
   }
 
   /** Items the AI repair deferred to the next start. */
@@ -398,17 +515,23 @@ class Runtime {
     ])
     const requested = Array.isArray(body?.files) ? body.files.filter(path => allowed.has(path)) : []
     const hasSnapshot = this.store.index.sessions[sessionId]?.snapshotId !== undefined
-    const result = await purgeSession(this.ctx, this.store, this.jobs, plan, {
-      files: requested,
-      attachments: body?.attachments !== false,
-      schedules: body?.schedules !== false,
+    const result = await this.withLedgerPaused(async (touched) => {
+      const purged = await purgeSession(this.ctx, this.store, this.jobs, plan, {
+        files: requested,
+        attachments: body?.attachments !== false,
+        schedules: body?.schedules !== false,
+      })
+      for (const row of purged.removed ?? []) {
+        if (typeof row?.path === 'string' && row.path !== '') touched.add(normalizePath(row.path).toLowerCase())
+      }
+      return purged
     })
     // Explicit cascade: every subagent conversation opened by this one is
     // deleted with it (records, caches, attachments, files it created).
-    const cascade = await purgeDescendants(this.ctx, this.store, this.jobs, sessionId, {
+    const cascade = await this.withLedgerPaused(() => purgeDescendants(this.ctx, this.store, this.jobs, sessionId, {
       rootTitle: plan.session.title,
       timeWindowScan: this.store.settings.timeWindowScan,
-    })
+    }))
     if (result.counts !== undefined) result.counts.children = cascade.count
     if (hasSnapshot && body?.deleteSnapshot === true) {
       const id = this.store.index.sessions[sessionId]?.snapshotId
@@ -449,11 +572,11 @@ class Runtime {
             }
           } else {
             const plan = await buildDeletionPlan(this.ctx, this.store, session.id, { timeWindowScan: false })
-            await purgeSession(this.ctx, this.store, this.jobs, plan, {
+            await this.withLedgerPaused(() => purgeSession(this.ctx, this.store, this.jobs, plan, {
               files: plan.files.created.map(row => row.path),
               attachments: true,
               schedules: true,
-            })
+            }))
             report.sessions.push({ id: session.id, ok: true })
           }
           handled.add(session.id)
@@ -604,12 +727,19 @@ class Runtime {
       'enabled', 'excludes', 'includeAll', 'maxFileBytes', 'maxWorkspaceBytes', 'keepSnapshots',
       'keepDays', 'emptyHours', 'autoDeleteEmptyDrafts', 'trashDays', 'autoDeleteSnapshotAfterRestore', 'aiSuggest',
       'aiRepair', 'hideTitles', 'timeWindowScan', 'aiProvider', 'aiModel', 'backupRoot',
-      'includeCredentials',
+      'includeCredentials', 'ledgerMaxBytes', 'ledgerGraceSeconds', 'lineRollback',
+      'oldSnapshotPolicy', 'restoreWarnFiles',
     ]
     for (const key of keys) {
       if (source[key] !== undefined) patch[key] = source[key]
     }
     await this.store.updateSettings(patch)
+    // 总开关切换时同步挂/停监听。
+    if (this.store.settings.enabled === true) this.installWatcher()
+    else if (this.watcher !== null) {
+      void this.watcher.stop().catch(() => {})
+      this.watcher = null
+    }
     return settingsForClient(this.store.settings)
   }
 
@@ -633,7 +763,10 @@ class Runtime {
         if (events.length === 0 || hasSessionContent(events)) continue
         if (this.jobs.runningCount() > 0) return
         try {
-          await undoSession(this.ctx, this.store, this.jobs, record.snapshotId)
+          // 空对话自动清理没有预览/确认：绝不能触发老快照的旧版删除。
+          await undoSession(this.ctx, this.store, this.jobs, record.snapshotId, {
+            legacyAck: false,
+          })
           await this.store.log(`auto-clean empty session ${session.id}`)
         } catch (error) {
           await this.store.log(`auto-clean failed ${session.id}: ${errorMessage(error)}`)
@@ -704,29 +837,39 @@ export function apply(ctx) {
       if (record === null) throw new Error('无法为这个会话创建快照')
       return { ok: true, snapshotId: record.id }
     })],
+    ['/restore/preview', jsonRoute(async (req, body) => {
+      const snapshotId = String(body?.snapshotId ?? '')
+      if (snapshotId === '') throw new Error('缺少快照 id')
+      const plan = await previewRestore(runtime.ctx, runtime.store, snapshotId, {
+        deleteSession: body?.deleteSession === true,
+        legacyAck: body?.legacyAck === true,
+      })
+      return { ok: true, plan }
+    })],
     ['/snapshot/restore', jsonRoute(async (req, body) => {
       const snapshotId = String(body?.snapshotId ?? '')
       if (snapshotId === '') throw new Error('缺少快照 id')
       if (body?.confirmed !== true) throw new Error('缺少确认')
       if (runtime.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
+      const options = restoreOptions(body)
       if (body?.deleteSession === true) {
-        const undone = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId)
+        const undone = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId, options)
         const restore = undone.restore
         const cascade = undone.cascade ?? { count: 0, children: [], errors: 0 }
+        const sessionDeleted = restore?.cancelled !== true && undone.cleanup?.cancelled !== true
         return {
           ok: true,
-          sessionDeleted: true,
+          sessionDeleted,
+          ...restorePayload(restore),
           counts: {
-            restored: restore.restored.length,
-            deleted: restore.deleted.length,
-            mismatched: restore.mismatched.length,
+            ...restoreCounts(restore),
             errors: restore.errors.length + (undone.cleanup?.errors?.length ?? 0) + (cascade.errors ?? 0),
             children: cascade.count ?? 0,
           },
-          verified: restore.verified,
           cleanup: {
             removed: undone.cleanup?.removed?.length ?? 0,
             errors: undone.cleanup?.errors?.length ?? 0,
+            cancelled: undone.cleanup?.cancelled === true,
           },
           cascade: {
             count: cascade.count ?? 0,
@@ -735,15 +878,8 @@ export function apply(ctx) {
           },
         }
       }
-      const report = await restoreSnapshot(runtime.ctx, runtime.store, runtime.jobs, snapshotId, {
-        deleteCreated: body?.deleteCreated === true,
-      })
-      return { ok: true, counts: {
-        restored: report.restored.length,
-        deleted: report.deleted.length,
-        mismatched: report.mismatched.length,
-        errors: report.errors.length,
-      }, verified: report.verified }
+      const report = await restoreSnapshot(runtime.ctx, runtime.store, runtime.jobs, snapshotId, options)
+      return { ok: true, ...restorePayload(report) }
     })],
     ['/snapshot/delete', jsonRoute(async (req, body) => {
       const snapshotId = String(body?.snapshotId ?? '')
@@ -752,40 +888,61 @@ export function apply(ctx) {
       return { ok: true }
     })],
     ['/undo', jsonRoute(async (req, body) => {
+      const options = restoreOptions(body)
       const snapshotId = typeof body?.snapshotId === 'string' ? body.snapshotId : ''
       if (snapshotId !== '') {
         if (body?.confirmed !== true) throw new Error('缺少确认')
         if (runtime.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
-        const report = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId)
+        const report = await undoSession(runtime.ctx, runtime.store, runtime.jobs, snapshotId, options)
         const cascade = report.cascade ?? { count: 0, children: [], errors: 0 }
-        return { ok: true, restore: {
-          restored: report.restore.restored.length,
-          deleted: report.restore.deleted.length,
-          mismatched: report.restore.mismatched.length,
-          errors: report.restore.errors.length + (cascade.errors ?? 0),
-          children: cascade.count ?? 0,
-        }, cascade: {
-          count: cascade.count ?? 0,
-          errors: cascade.errors ?? 0,
-          children: Array.isArray(cascade.children) ? cascade.children : [],
-        } }
+        const sessionDeleted = report.restore?.cancelled !== true && report.cleanup?.cancelled !== true
+        return {
+          ok: true,
+          sessionDeleted,
+          ...restorePayload(report.restore),
+          counts: {
+            ...restoreCounts(report.restore),
+            errors: report.restore.errors.length + (cascade.errors ?? 0),
+            children: cascade.count ?? 0,
+          },
+          cleanup: {
+            removed: report.cleanup?.removed?.length ?? 0,
+            errors: report.cleanup?.errors?.length ?? 0,
+            cancelled: report.cleanup?.cancelled === true,
+          },
+          cascade: {
+            count: cascade.count ?? 0,
+            errors: cascade.errors ?? 0,
+            children: Array.isArray(cascade.children) ? cascade.children : [],
+          },
+        }
       }
       const workspacePath = String(body?.workspacePath ?? '')
       if (workspacePath === '') throw new Error('缺少工作区路径')
       if (body?.confirmed !== true) throw new Error('缺少确认')
-      const report = await runtime.undoWorkspace(workspacePath)
+      const report = await runtime.undoWorkspace(workspacePath, options)
       const cascade = report.cascade ?? { count: 0, children: [], errors: 0 }
-      return { ok: true, restore: {
-        restored: report.restore.restored.length,
-        deleted: report.restore.deleted.length,
-        mismatched: report.restore.mismatched.length,
-        errors: report.restore.errors.length + (cascade.errors ?? 0),
-        children: cascade.count ?? 0,
-      }, cascade: {
-        count: cascade.count ?? 0,
-        errors: cascade.errors ?? 0,
-        children: Array.isArray(cascade.children) ? cascade.children : [],
-      } }
+      const sessionDeleted = report.restore?.cancelled !== true && report.cleanup?.cancelled !== true
+      return {
+        ok: true,
+        sessionDeleted,
+        ...restorePayload(report.restore),
+        counts: {
+          ...restoreCounts(report.restore),
+          errors: report.restore.errors.length + (cascade.errors ?? 0),
+          children: cascade.count ?? 0,
+        },
+        cleanup: {
+          removed: report.cleanup?.removed?.length ?? 0,
+          errors: report.cleanup?.errors?.length ?? 0,
+          cancelled: report.cleanup?.cancelled === true,
+        },
+        cascade: {
+          count: cascade.count ?? 0,
+          errors: cascade.errors ?? 0,
+          children: Array.isArray(cascade.children) ? cascade.children : [],
+        },
+      }
     })],
     ['/delete/scan', jsonRoute(async (req, body) => {
       const sessionId = String(body?.sessionId ?? '')

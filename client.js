@@ -127,6 +127,7 @@ window.__ModuleLoader__.load({
       cascadeFailed: '子对话删除失败 {count} 项',
       scanningSession: '正在扫描这个对话创建的内容…', recordsCount: '{count} 个记录目录',
       filesCount: '{count} 个文件', noFiles: '没有扫描到需要清理的文件',
+      protectedSkipped: '{count} 个文件在受保护目录中（跳过）',
       confirmDelete: '确认删除', deleteSummary: '已移入回收站 {removed} 项',
       okDeleted: '对话已删除', okSnapshotRestored: '快照已还原', okSnapshotDeleted: '快照已删除',
       okTrashRestored: '已从回收站还原', okTrashPurged: '已彻底删除', okTrashCleared: '回收站已清空',
@@ -159,6 +160,81 @@ window.__ModuleLoader__.load({
       hintAiRepair: '删除失败时让 AI 给出处理办法：重试、改只读、改名、移到回收站或跳过。',
       hintHideTitles: '列表里不显示对话标题，只显示会话 id，截图或录屏时用。',
       hintTimeWindow: '把对话时间范围内新建、但没有工具调用记录的文件也列出来。可能有误判，默认关。',
+      settingsLedgerMax: '账本容量上限（MB）',
+      hintLedgerMax: '变更账本最多占多大硬盘。调大能记住更久的历史、回滚删得更准；调小会更快开始删最早的记录。',
+      settingsLedgerGrace: '对话结束宽限期（秒）',
+      hintLedgerGrace: '对话结束后多少秒内的文件变化仍算这个对话的，用来覆盖后台命令收尾。调小更保守（可能少删）；0 = 只认正在运行的对话。',
+      settingsLineRollback: '共享文件按行回滚（实验）',
+      hintLineRollback: '共享文件默认整份保留。开启后，回滚只删掉本对话写入的行，先备份成 .bak，并在切口留一行说明。无法安全判断时退回整份保留。',
+      settingsOldSnapshotPolicy: '老快照的回滚策略',
+      hintOldSnapshotPolicy: '账本里没有记录的老快照：默认只恢复、不删除；选「按旧版规则删除」后，每次回滚还要在预览里勾选风险确认，才会按旧版时间窗删除快照后新建的文件（可能误删，属危险操作）。',
+      oldPolicyRestoreOnly: '只恢复，不删除（推荐）',
+      oldPolicyLegacy: '按旧版规则删除（危险）',
+      settingsRestoreWarnFiles: '删除前提醒阈值（文件数）',
+      hintRestoreWarnFiles: '一次回滚要删的文件超过这个数时，会要求再点一次「我确认删除」才执行。0 = 不提醒。',
+      settingsProtectedRoots: '受保护目录（自动识别，只读）',
+      hintProtectedRoots: '从 ~/.dsh/profiles/*/package.json 里 link:/file: 依赖解析出的插件源码目录，加上 profiles 目录本身。回滚、扫描、删除一律跳过，避免误删正在开发的插件。',
+      ledgerUsage: '账本已用 {used} / 上限 {max}（{paths} 条路径）',
+      ledgerTrimmed: '账本已满，已删除最早的记录。',
+      ledgerTrimmedHint: '账本超过容量上限后已自动裁剪到 80%，最早的变更记录被删除；老对话的回滚会更依赖快照本身。可在上面调大容量。',
+      ledgerNoData: '还没有账本记录（新对话开始后自动记录）。',
+      restorePreviewTitle: '回滚预览',
+      previewSummary: '会删除 {delete} 个文件、恢复 {restore} 个；共享 {shared} 个、未归属 {unowned} 个、受保护 {protected} 个将保留。',
+      previewDeleteTitle: '将要删除（按顶层目录汇总，可展开）',
+      previewRestoreTitle: '将要恢复',
+      previewSharedTitle: '共享文件（整文件保留，不删不改）',
+      previewUnownedTitle: '未归属文件（账本里没有记录，保留）',
+      previewProtectedTitle: '受保护目录（跳过）',
+      previewKeptOtherTitle: '被其他对话改过（未覆盖）',
+      previewLinesTitle: '行级回滚预览（共享文件）',
+      previewLineItem: '{rel}：将删除第 {ranges} 行（本对话写入）',
+      previewLineUnsupported: '{rel}：无法安全切行（{reason}），只备份、不切',
+      previewRootDir: '（根目录）',
+      previewOldRestoreOnly: '这是老快照：账本里没有它的记录，本次只恢复、不删除。',
+      previewOldLegacyDanger: '这是老快照，且本次按旧版规则删除：会删除快照之后新建的全部文件，可能误删。建议先创建一次备份。',
+      previewOldLegacyAck: '我已理解风险，仍按旧版规则删除',
+      previewLegacyPotential: '这是老快照：勾选后将按旧版规则删除 {count} 个快照后新建的文件（潜在列表见上），可能误删。',
+      previewIncomplete: '快照覆盖不完整（{reason}）：本次只恢复，不删除任何文件。',
+      previewBusySelf: '这个对话正在运行：请先停止后再回滚。',
+      previewBusyOther: '工作区里还有对话在运行：{names}。请先等它们结束再回滚。',
+      previewChangedAfterTitle: '账本记录之后被改过（不删除）',
+      previewUnsafeTitle: '无法确认真实路径在工作区内（跳过）',
+      previewDeletedByOtherTitle: '被其他对话删除过（不补回）',
+      previewCascade: '将同时删除这个对话及 {count} 个子对话：{titles}',
+      previewNeedsWarn: '本次会删除 {count} 个文件，超过提醒阈值 {warn}。',
+      previewNeedsWarnHint: '请再点一次「我确认删除」才会执行。',
+      previewAcknowledge: '我确认删除',
+      previewExecute: '执行回滚',
+      previewLoading: '正在分析会删什么、恢复什么…',
+      previewTruncated: '…还有更多未列出（计数是完整的）',
+      previewNoDeletes: '没有要删除的文件',
+      previewNoRestores: '没有要恢复的文件',
+      previewRestoreOnlyHint: '被改过的文件会恢复到快照里的样子。',
+      jobProgress: '正在处理 {done} / {total}',
+      jobElapsed: '已用 {seconds} 秒',
+      jobStop: '停止',
+      jobStopping: '正在停止…',
+      jobDone: '处理完成',
+      jobCancelled: '已停止，已处理的保持',
+      jobStarting: '正在准备…',
+      linesSharedKeep: '共享文件 {count} 个（整文件保留）',
+      linesUnownedKeep: '未归属文件 {count} 个（保留）',
+      linesProtectedSkip: '受保护目录 {count} 项（跳过）',
+      linesKeptOther: '被其他对话改过的 {count} 个文件未覆盖',
+      linesKeptOtherList: '未覆盖：{list}',
+      linesOldRestoreOnly: '老快照：本次只恢复、不删除',
+      linesLegacy: '按旧版规则删除了快照后新建的文件',
+      linesRollback: '行级回滚：处理了 {files} 个共享文件',
+      linesBackupOnly: '只备份、未切行 {count} 个共享文件（格式不支持安全切行）',
+      linesRollbackBackup: '备份文件：{paths}',
+      linesRollbackFailed: '行级回滚跳过 {count} 个文件：{reasons}',
+      linesIncomplete: '快照覆盖不完整：本次只恢复，不删除任何文件',
+      linesChangedAfter: '账本记录之后被改过的 {count} 个文件未删除',
+      linesChangedAfterList: '保留：{list}',
+      linesUnsafe: '{count} 个路径无法确认真实位置（可能被链接到工作区外），已跳过',
+      linesDeletedByOther: '{count} 个文件是被其他对话删除的，未恢复',
+      linesSessionNotDeleted: '已停止，对话记录未删除',
+      linesCancelled: '已停止，已处理的保持',
     }
     const EN = {
       settingsLabel: 'Conversation cleanup',
@@ -262,6 +338,7 @@ window.__ModuleLoader__.load({
       cascadeFailed: 'Failed to delete {count} sub-conversations',
       scanningSession: 'Scanning what this conversation created…', recordsCount: '{count} record folders',
       filesCount: '{count} files', noFiles: 'No files found to clean up',
+      protectedSkipped: '{count} files are inside protected directories (skipped)',
       confirmDelete: 'Delete', deleteSummary: '{removed} items moved to trash',
       okDeleted: 'Conversation deleted', okSnapshotRestored: 'Snapshot restored', okSnapshotDeleted: 'Snapshot deleted',
       okTrashRestored: 'Restored from trash', okTrashPurged: 'Deleted permanently', okTrashCleared: 'Trash emptied',
@@ -294,6 +371,81 @@ window.__ModuleLoader__.load({
       hintAiRepair: 'When a deletion fails, AI proposes a remedy: retry, clear read-only, rename aside, move to trash or skip.',
       hintHideTitles: 'Hide conversation titles and show session ids only, for screenshots or recordings.',
       hintTimeWindow: 'Also list files created in the conversation time window that have no tool call. May catch unrelated files; off by default.',
+      settingsLedgerMax: 'Change ledger budget (MB)',
+      hintLedgerMax: 'How much disk the change ledger may use. Larger remembers more history and makes rollbacks more precise; smaller starts trimming the oldest records sooner.',
+      settingsLedgerGrace: 'Grace period after a conversation ends (seconds)',
+      hintLedgerGrace: 'Changes within this many seconds after a conversation ends are still credited to it, covering background commands finishing up. Smaller is more conservative (may delete less); 0 = only conversations that are running.',
+      settingsLineRollback: 'Line-level rollback for shared files (experimental)',
+      hintLineRollback: 'Shared files are kept whole by default. When enabled, rollback removes only the lines this conversation wrote, after backing the file up to .bak and leaving a note line at the cut. Falls back to keeping the whole file when it cannot decide safely.',
+      settingsOldSnapshotPolicy: 'Rollback policy for old snapshots',
+      hintOldSnapshotPolicy: 'Old snapshots with no ledger records: by default only restore, never delete. Choosing "delete by the old rule" still requires checking the risk box in each rollback preview before it deletes files created after the snapshot (may delete too much).',
+      oldPolicyRestoreOnly: 'Restore only, never delete (recommended)',
+      oldPolicyLegacy: 'Delete by the old rule (dangerous)',
+      settingsRestoreWarnFiles: 'Deletion warning threshold (files)',
+      hintRestoreWarnFiles: 'When one rollback would delete more files than this, it asks you to click "I confirm deletion" once more. 0 = never warn.',
+      settingsProtectedRoots: 'Protected directories (detected automatically, read-only)',
+      hintProtectedRoots: 'Plugin source directories resolved from link:/file: dependencies in ~/.dsh/profiles/*/package.json, plus the profiles directory itself. Rollback, scans and deletion always skip them so plugins under development are never deleted.',
+      ledgerUsage: 'Ledger: {used} / {max} used ({paths} paths)',
+      ledgerTrimmed: 'The ledger is full; the oldest records have been deleted.',
+      ledgerTrimmedHint: 'After exceeding the budget the ledger was trimmed to 80%, dropping the oldest change records; rollbacks for older conversations rely more on the snapshot itself. Raise the budget above if needed.',
+      ledgerNoData: 'No ledger records yet (recording starts with the next new conversation).',
+      restorePreviewTitle: 'Rollback preview',
+      previewSummary: '{delete} files will be deleted, {restore} restored; {shared} shared, {unowned} unowned and {protected} protected files are kept.',
+      previewDeleteTitle: 'Files to delete (grouped by top-level directory, expandable)',
+      previewRestoreTitle: 'Files to restore',
+      previewSharedTitle: 'Shared files (kept whole, not deleted or overwritten)',
+      previewUnownedTitle: 'Unowned files (no ledger record, kept)',
+      previewProtectedTitle: 'Protected directories (skipped)',
+      previewKeptOtherTitle: 'Changed by another conversation (not overwritten)',
+      previewLinesTitle: 'Line-level rollback preview (shared files)',
+      previewLineItem: '{rel}: lines {ranges} written by this conversation will be removed',
+      previewLineUnsupported: '{rel}: cannot cut safely ({reason}); backup only, no cut',
+      previewRootDir: '(workspace root)',
+      previewOldRestoreOnly: 'This is an old snapshot: the ledger has no record of it, so this run only restores and never deletes.',
+      previewOldLegacyDanger: 'This is an old snapshot and this run deletes by the old rule: every file created after the snapshot is removed, which may delete too much. Creating a backup first is recommended.',
+      previewOldLegacyAck: 'I understand the risk and still delete by the old rule',
+      previewLegacyPotential: 'This is an old snapshot: checking the box deletes {count} files created after the snapshot using the old rule (potential list above), which may delete too much.',
+      previewIncomplete: 'Snapshot coverage is incomplete ({reason}): this run only restores and deletes nothing.',
+      previewBusySelf: 'This conversation is running: stop it before rolling back.',
+      previewBusyOther: 'Other conversations are running in this workspace: {names}. Wait for them to finish before rolling back.',
+      previewChangedAfterTitle: 'Changed after the ledger record (not deleted)',
+      previewUnsafeTitle: 'Real path cannot be proven inside the workspace (skipped)',
+      previewDeletedByOtherTitle: 'Deleted by another conversation (not restored)',
+      previewCascade: 'This also deletes the conversation and {count} sub-conversations: {titles}',
+      previewNeedsWarn: 'This run deletes {count} files, above the warning threshold {warn}.',
+      previewNeedsWarnHint: 'Click "I confirm deletion" once more to run it.',
+      previewAcknowledge: 'I confirm deletion',
+      previewExecute: 'Run rollback',
+      previewLoading: 'Analyzing what will be deleted and restored…',
+      previewTruncated: '… more not listed (counts are complete)',
+      previewNoDeletes: 'No files to delete',
+      previewNoRestores: 'No files to restore',
+      previewRestoreOnlyHint: 'Changed files return to the content stored in the snapshot.',
+      jobProgress: 'Processing {done} / {total}',
+      jobElapsed: '{seconds}s elapsed',
+      jobStop: 'Stop',
+      jobStopping: 'Stopping…',
+      jobDone: 'Done',
+      jobCancelled: 'Stopped; already processed items are kept',
+      jobStarting: 'Preparing…',
+      linesSharedKeep: '{count} shared files kept whole',
+      linesUnownedKeep: '{count} unowned files kept',
+      linesProtectedSkip: '{count} protected items skipped',
+      linesKeptOther: '{count} files changed by other conversations were not overwritten',
+      linesKeptOtherList: 'Not overwritten: {list}',
+      linesOldRestoreOnly: 'Old snapshot: restored only, nothing deleted',
+      linesLegacy: 'Deleted files created after the snapshot using the old rule',
+      linesRollback: 'Line-level rollback: handled {files} shared files',
+      linesBackupOnly: 'Backed up but not cut: {count} shared files (format not safe to cut)',
+      linesRollbackBackup: 'Backup files: {paths}',
+      linesRollbackFailed: 'Line-level rollback skipped {count} files: {reasons}',
+      linesIncomplete: 'Snapshot coverage is incomplete: this run only restores and deletes nothing',
+      linesChangedAfter: '{count} files changed after the ledger record were not deleted',
+      linesChangedAfterList: 'Kept: {list}',
+      linesUnsafe: '{count} paths could not be proven inside the workspace (possibly linked outside) and were skipped',
+      linesDeletedByOther: '{count} files were deleted by other conversations and were not restored',
+      linesSessionNotDeleted: 'Stopped; the conversation records were not deleted',
+      linesCancelled: 'Stopped; already processed items are kept',
     }
     const T = String(navigator.language || '').toLowerCase().startsWith('zh') ? ZH : EN
 
@@ -539,7 +691,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Progress overlay that polls /jobs until no job is running. */
-    function openProgress(title) {
+    function openProgress(title, options = {}) {
       ensureStyle()
       const overlay = document.createElement('div')
       overlay.className = 'dcs-overlay'
@@ -561,30 +713,33 @@ window.__ModuleLoader__.load({
       overlay.appendChild(card)
       document.body.appendChild(overlay)
       let closed = false
-      const timer = setInterval(async () => {
-        try {
-          const result = await api('/jobs')
-          const running = (result.jobs || []).filter(job => job.status === 'running')
-          if (closed) return
-          if (running.length === 0) {
-            line.textContent = T.done
-            fill.style.width = '100%'
-            return
+      let timer = null
+      if (options.quiet !== true) {
+        timer = setInterval(async () => {
+          try {
+            const result = await api('/jobs')
+            const running = (result.jobs || []).filter(job => job.status === 'running')
+            if (closed) return
+            if (running.length === 0) {
+              line.textContent = T.done
+              fill.style.width = '100%'
+              return
+            }
+            const job = running[0]
+            const total = job.total > 0 ? job.total : 0
+            const percent = total > 0 ? Math.min(100, Math.round((job.done / total) * 100)) : 30
+            fill.style.width = `${percent}%`
+            line.textContent = format(T.progress, { phase: job.phase || '', done: job.done, total })
+            current.textContent = job.current ? format(T.current, { path: job.current }) : ''
+          } catch {
+            /* host busy or reloading */
           }
-          const job = running[0]
-          const total = job.total > 0 ? job.total : 0
-          const percent = total > 0 ? Math.min(100, Math.round((job.done / total) * 100)) : 30
-          fill.style.width = `${percent}%`
-          line.textContent = format(T.progress, { phase: job.phase || '', done: job.done, total })
-          current.textContent = job.current ? format(T.current, { path: job.current }) : ''
-        } catch {
-          /* host busy or reloading */
-        }
-      }, 700)
+        }, 700)
+      }
       const close = () => {
         if (closed) return
         closed = true
-        clearInterval(timer)
+        if (timer !== null) clearInterval(timer)
         overlay.remove()
       }
       return { close }
@@ -620,6 +775,334 @@ window.__ModuleLoader__.load({
         cancel.onclick = () => finish(false)
         ok.onclick = () => finish(true)
         overlay.onclick = (event) => { if (event.target === overlay) finish(false) }
+      })
+    }
+
+    /** 执行进度面板：显示 done/total、当前路径、已用秒数，并提供真正生效的「停止」。 */
+    function openJobProgress(title) {
+      ensureStyle()
+      const overlay = document.createElement('div')
+      overlay.className = 'dcs-overlay'
+      const card = document.createElement('div')
+      card.className = 'dcs-card'
+      const heading = document.createElement('h3')
+      heading.textContent = title
+      const line = document.createElement('div')
+      line.className = 'dcs-muted'
+      line.textContent = T.jobStarting
+      const bar = document.createElement('div')
+      bar.className = 'dcs-bar'
+      const fill = document.createElement('div')
+      fill.className = 'dcs-barFill'
+      bar.appendChild(fill)
+      const current = document.createElement('div')
+      current.className = 'dcs-mono'
+      const actions = document.createElement('div')
+      actions.className = 'dcs-cardActions'
+      const stop = document.createElement('button')
+      stop.className = 'dcs-btn dcs-btnDanger'
+      stop.textContent = T.jobStop
+      stop.disabled = true
+      actions.appendChild(stop)
+      card.append(heading, line, bar, current, actions)
+      overlay.appendChild(card)
+      document.body.appendChild(overlay)
+      let closed = false
+      let runningId = ''
+      let requested = false
+      const startedAt = Date.now()
+      const timer = setInterval(async () => {
+        if (closed) return
+        try {
+          const result = await api('/jobs')
+          if (closed) return
+          const running = (result.jobs || []).find(job => job.status === 'running')
+          const elapsed = Math.max(0, Math.round((Date.now() - startedAt) / 1000))
+          if (running === undefined) {
+            if (!requested) line.textContent = format(T.jobElapsed, { seconds: elapsed })
+            return
+          }
+          if (runningId === '') runningId = running.id
+          const total = running.total > 0 ? running.total : 0
+          const done = running.done > 0 ? running.done : 0
+          const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 25
+          fill.style.width = `${percent}%`
+          line.textContent = `${format(T.jobProgress, { done, total })} · ${format(T.jobElapsed, { seconds: elapsed })}`
+          current.textContent = running.current ? format(T.current, { path: running.current }) : ''
+          if (requested || running.cancelRequested === true) {
+            stop.textContent = T.jobStopping
+            stop.disabled = true
+          } else {
+            stop.disabled = false
+          }
+        } catch {
+          /* 宿主忙时继续轮询 */
+        }
+      }, 400)
+      stop.onclick = async () => {
+        if (runningId === '' || requested) return
+        requested = true
+        stop.disabled = true
+        stop.textContent = T.jobStopping
+        try {
+          await api('/job/cancel', { id: runningId })
+        } catch {
+          /* 任务可能刚好结束了 */
+        }
+      }
+      const close = () => {
+        if (closed) return
+        closed = true
+        clearInterval(timer)
+        overlay.remove()
+      }
+      return { close }
+    }
+
+    /**
+     * 回滚预览弹窗：会删 N / 恢复 M / 共享 / 未归属 / 受保护 / 被他人改过 + 行级预览。
+     * 删除数超过阈值时，第一次点按钮只会变成「我确认删除」，再点一次才执行。
+     */
+    function openRestorePreviewDialog(plan, options = {}) {
+      return new Promise((resolve) => {
+        ensureStyle()
+        const overlay = document.createElement('div')
+        overlay.className = 'dcs-overlay'
+        overlay.setAttribute('role', 'dialog')
+        overlay.setAttribute('aria-modal', 'true')
+        const card = document.createElement('div')
+        card.className = 'dcs-card'
+        const title = typeof plan?.snapshot?.title === 'string' && plan.snapshot.title !== ''
+          ? plan.snapshot.title
+          : shortSessionId(plan?.snapshot?.sessionId ?? '')
+        const heading = document.createElement('h3')
+        heading.textContent = `${T.restorePreviewTitle}${title === '' ? '' : `：${title}`}`
+        card.appendChild(heading)
+        if (typeof plan?.snapshot?.workspacePath === 'string' && plan.snapshot.workspacePath !== '') {
+          const sub = document.createElement('div')
+          sub.className = 'dcs-mono dcs-muted'
+          sub.textContent = plan.snapshot.workspacePath
+          card.appendChild(sub)
+        }
+        const counts = plan?.counts ?? {}
+        const summary = document.createElement('div')
+        summary.className = 'dcs-desc'
+        summary.textContent = format(T.previewSummary, {
+          delete: counts.delete ?? 0,
+          restore: counts.restore ?? 0,
+          shared: counts.shared ?? 0,
+          unowned: counts.unowned ?? 0,
+          protected: counts.protected ?? 0,
+        })
+        card.appendChild(summary)
+
+        const addDetails = (label, rows, renderRow) => {
+          if (!Array.isArray(rows) || rows.length === 0) return
+          const details = document.createElement('details')
+          const item = document.createElement('summary')
+          item.textContent = `${label}（${rows.length}）`
+          details.appendChild(item)
+          const list = document.createElement('div')
+          list.className = 'dcs-list'
+          for (const row of rows.slice(0, 200)) {
+            const line = document.createElement('div')
+            line.className = 'dcs-mono dcs-listRow'
+            line.textContent = renderRow(row)
+            list.appendChild(line)
+          }
+          details.appendChild(list)
+          card.appendChild(details)
+        }
+
+        const legacyNeedsAck = plan?.legacyEligible === true
+        const busySelf = plan?.busy?.self === true
+        const busyOthers = Array.isArray(plan?.busy?.others) ? plan.busy.others : []
+        if (plan?.incomplete === true) {
+          const note = document.createElement('div')
+          note.className = 'dcs-warn'
+          note.textContent = format(T.previewIncomplete, { reason: plan.incompleteReason || '' })
+          card.appendChild(note)
+        }
+        if (busySelf) {
+          const note = document.createElement('div')
+          note.className = 'dcs-danger'
+          note.textContent = T.previewBusySelf
+          card.appendChild(note)
+        }
+        if (busyOthers.length > 0) {
+          const note = document.createElement('div')
+          note.className = 'dcs-danger'
+          note.textContent = format(T.previewBusyOther, {
+            names: busyOthers.map(row => row.title || shortSessionId(row.id)).join('、'),
+          })
+          card.appendChild(note)
+        }
+        const ack = document.createElement('label')
+        ack.className = 'dcs-check'
+        const ackBox = document.createElement('input')
+        ackBox.type = 'checkbox'
+        const ackText = document.createElement('span')
+        if (plan?.oldSnapshot === true) {
+          const note = document.createElement('div')
+          note.className = legacyNeedsAck ? 'dcs-warn' : 'dcs-muted'
+          note.textContent = legacyNeedsAck
+            ? `${T.previewOldLegacyDanger} ${format(T.previewLegacyPotential, { count: counts.delete ?? 0 })}`
+            : T.previewOldRestoreOnly
+          card.appendChild(note)
+          if (legacyNeedsAck) {
+            ackText.textContent = T.previewOldLegacyAck
+            ack.append(ackBox, ackText)
+            card.appendChild(ack)
+          }
+        }
+        if (plan?.deleteSession === true && (plan?.cascade?.count ?? 0) > 0) {
+          const cascade = document.createElement('div')
+          cascade.className = 'dcs-warn'
+          cascade.textContent = format(T.previewCascade, {
+            count: plan.cascade.count,
+            titles: cascadeTitleList(plan.cascade.children ?? []),
+          })
+          card.appendChild(cascade)
+        }
+
+        if ((counts.restore ?? 0) > 0) {
+          const head = document.createElement('strong')
+          head.textContent = T.previewRestoreTitle
+          card.appendChild(head)
+          addDetails(T.previewRestoreTitle, plan.restoreSample ?? [], row => String(row))
+        } else if (plan?.oldSnapshot !== true) {
+          const none = document.createElement('div')
+          none.className = 'dcs-muted'
+          none.textContent = T.previewNoRestores
+          card.appendChild(none)
+        }
+
+        if ((counts.delete ?? 0) > 0) {
+          const head = document.createElement('strong')
+          head.textContent = T.previewDeleteTitle
+          card.appendChild(head)
+          for (const group of plan.groups ?? []) {
+            addDetails(group.dir === '' ? T.previewRootDir : group.dir, group.files ?? [], row => String(row))
+          }
+          if (plan.truncated?.deletes === true) {
+            const more = document.createElement('div')
+            more.className = 'dcs-muted'
+            more.textContent = T.previewTruncated
+            card.appendChild(more)
+          }
+        } else {
+          const none = document.createElement('div')
+          none.className = 'dcs-muted'
+          none.textContent = T.previewNoDeletes
+          card.appendChild(none)
+        }
+
+        if ((counts.shared ?? 0) > 0) {
+          addDetails(T.previewSharedTitle, plan.sharedSample ?? [], row => String(row.rel ?? ''))
+        }
+        if ((counts.unowned ?? 0) > 0) {
+          addDetails(T.previewUnownedTitle, plan.unownedSample ?? [], row => String(row))
+        }
+        if ((counts.protected ?? 0) > 0) {
+          const protectedLine = document.createElement('div')
+          protectedLine.className = 'dcs-muted'
+          protectedLine.textContent = format(T.previewProtectedTitle, {})
+          card.appendChild(protectedLine)
+        }
+        if ((counts.keptOther ?? 0) > 0) {
+          addDetails(T.previewKeptOtherTitle, plan.keptByOthers ?? [], row => (
+            `${row.rel ?? ''} · ${row.title || shortSessionId(row.sessionId ?? '')}`
+          ))
+        }
+        if ((counts.changedAfterLedger ?? 0) > 0) {
+          addDetails(T.previewChangedAfterTitle, plan.changedAfterLedger ?? [], row => (
+            `${row.rel ?? ''} · ${row.reason || ''}`
+          ))
+        }
+        if ((counts.unsafe ?? 0) > 0) {
+          const unsafeNote = document.createElement('div')
+          unsafeNote.className = 'dcs-warn'
+          unsafeNote.textContent = format(T.linesUnsafe, { count: counts.unsafe })
+          card.appendChild(unsafeNote)
+        }
+        if ((counts.deletedByOthers ?? 0) > 0) {
+          addDetails(T.previewDeletedByOtherTitle, plan.deletedByOthers ?? [], row => (
+            `${row.rel ?? ''} · ${row.title || shortSessionId(row.sessionId ?? '')}`
+          ))
+        }
+        if (plan?.lineRollbackEnabled === true && (counts.lineFiles ?? 0) > 0) {
+          const head = document.createElement('strong')
+          head.textContent = T.previewLinesTitle
+          card.appendChild(head)
+          for (const row of (plan.lineSample ?? []).slice(0, 100)) {
+            const line = document.createElement('div')
+            line.className = 'dcs-listRow'
+            if (row.supported === true) {
+              line.textContent = format(T.previewLineItem, { rel: row.rel, ranges: formatRanges(row.ranges) })
+            } else {
+              line.textContent = format(T.previewLineUnsupported, { rel: row.rel, reason: row.reason || '' })
+            }
+            card.appendChild(line)
+          }
+        }
+
+        const needsWarn = plan?.needsWarn === true && (counts.delete ?? 0) > 0
+        if (needsWarn) {
+          const warn = document.createElement('div')
+          warn.className = 'dcs-warn'
+          warn.textContent = `${format(T.previewNeedsWarn, { count: counts.delete, warn: plan.warnFiles })} ${T.previewNeedsWarnHint}`
+          card.appendChild(warn)
+        }
+
+        const actions = document.createElement('div')
+        actions.className = 'dcs-cardActions'
+        const cancel = document.createElement('button')
+        cancel.className = 'dcs-btn'
+        cancel.textContent = T.cancel
+        const execute = document.createElement('button')
+        execute.className = 'dcs-btn dcs-btnDanger'
+        execute.textContent = T.previewExecute
+        execute.disabled = legacyNeedsAck || busySelf || busyOthers.length > 0
+        actions.append(cancel, execute)
+        card.appendChild(actions)
+        overlay.appendChild(card)
+        document.body.appendChild(overlay)
+        let closed = false
+        let acknowledgeStage = false
+        const finish = (value) => {
+          if (closed) return
+          closed = true
+          window.removeEventListener('keydown', onKey, true)
+          overlay.remove()
+          resolve(value)
+        }
+        const onKey = (event) => { if (event.key === 'Escape') finish(null) }
+        window.addEventListener('keydown', onKey, true)
+        cancel.onclick = () => finish(null)
+        overlay.onclick = (event) => { if (event.target === overlay) finish(null) }
+        ackBox.onchange = () => {
+          onClickableChange()
+        }
+        const onClickableChange = () => {
+          if (busySelf || busyOthers.length > 0) {
+            execute.disabled = true
+            return
+          }
+          if (legacyNeedsAck) execute.disabled = ackBox.checked !== true
+        }
+        execute.onclick = () => {
+          if (busySelf || busyOthers.length > 0) return
+          if (legacyNeedsAck && ackBox.checked !== true) return
+          if (needsWarn && !acknowledgeStage) {
+            acknowledgeStage = true
+            execute.textContent = T.previewAcknowledge
+            return
+          }
+          finish({
+            acknowledgeDelete: needsWarn === true && acknowledgeStage === true,
+            legacyAck: legacyNeedsAck ? ackBox.checked === true : false,
+          })
+        }
       })
     }
 
@@ -716,12 +1199,68 @@ window.__ModuleLoader__.load({
       showResultDialog('error', T.failedTitle, [String(error?.message ?? error ?? '')])
     }
 
-    function restoredLines(result) {
+    function formatRanges(ranges) {
+      return (Array.isArray(ranges) ? ranges : [])
+        .map(range => (range !== null && typeof range === 'object' && range.from === range.to
+          ? String(range.from)
+          : `${range?.from ?? '?'}-${range?.to ?? '?'}`))
+        .join('、')
+    }
+
+    /** 回滚完成后的报告文案（删除/恢复/保留/行级/错误）。计数一律用服务端 totals。 */
+    function restoredLines(result, options = {}) {
       const counts = result?.counts ?? result?.restore ?? {}
       const lines = [format(T.linesRestored, {
         restored: counts.restored ?? 0,
         deleted: counts.deleted ?? 0,
       })]
+      if (result?.incomplete === true) lines.push(T.linesIncomplete)
+      if (result?.oldSnapshot === true) {
+        lines.push(result?.legacy === true ? T.linesLegacy : T.linesOldRestoreOnly)
+      }
+      if ((counts.shared ?? 0) > 0) lines.push(format(T.linesSharedKeep, { count: counts.shared }))
+      if ((counts.unowned ?? 0) > 0) lines.push(format(T.linesUnownedKeep, { count: counts.unowned }))
+      if ((counts.protected ?? 0) > 0) lines.push(format(T.linesProtectedSkip, { count: counts.protected }))
+      if ((counts.keptOther ?? 0) > 0) lines.push(format(T.linesKeptOther, { count: counts.keptOther }))
+      const keptOthers = Array.isArray(result?.keptByOthers) ? result.keptByOthers : []
+      if (keptOthers.length > 0) {
+        lines.push(format(T.linesKeptOtherList, {
+          list: keptOthers.slice(0, 10)
+            .map(row => `${row?.rel ?? ''}（${row?.title || shortSessionId(row?.sessionId ?? '')}）`)
+            .join('、'),
+        }))
+      }
+      if ((counts.changedAfterLedger ?? 0) > 0) {
+        lines.push(format(T.linesChangedAfter, { count: counts.changedAfterLedger }))
+        const changed = Array.isArray(result?.changedAfterLedger) ? result.changedAfterLedger : []
+        if (changed.length > 0) {
+          lines.push(format(T.linesChangedAfterList, {
+            list: changed.slice(0, 10).map(row => String(row?.rel ?? '')).join('、'),
+          }))
+        }
+      }
+      if ((counts.unsafe ?? 0) > 0) lines.push(format(T.linesUnsafe, { count: counts.unsafe }))
+      if ((counts.deletedByOthers ?? 0) > 0) {
+        lines.push(format(T.linesDeletedByOther, { count: counts.deletedByOthers }))
+      }
+      const lineReport = result?.lines ?? {}
+      const cut = counts.lines ?? 0
+      if (cut > 0) lines.push(format(T.linesRollback, { files: cut }))
+      if ((counts.linesBackupOnly ?? 0) > 0) {
+        lines.push(format(T.linesBackupOnly, { count: counts.linesBackupOnly }))
+      }
+      const backups = [
+        ...(Array.isArray(lineReport.cut) ? lineReport.cut : []),
+        ...(Array.isArray(lineReport.backupOnly) ? lineReport.backupOnly : []),
+      ].map(row => String(row?.backupPath ?? '')).filter(path => path !== '')
+      if (backups.length > 0) lines.push(format(T.linesRollbackBackup, { paths: backups.slice(0, 5).join('、') }))
+      const lineFailed = Array.isArray(lineReport.failed) ? lineReport.failed : []
+      if ((counts.linesFailed ?? 0) > 0) {
+        lines.push(format(T.linesRollbackFailed, {
+          count: counts.linesFailed,
+          reasons: [...new Set(lineFailed.map(row => String(row?.reason ?? '')))].filter(Boolean).slice(0, 4).join('、'),
+        }))
+      }
       if (result?.verified !== undefined) {
         lines.push(format(T.linesVerify, {
           status: result.verified === true ? T.verifiedOk : T.verifiedBad,
@@ -731,45 +1270,99 @@ window.__ModuleLoader__.load({
         lines.push(format(T.linesMismatch, { count: counts.mismatched }))
       }
       if ((counts.errors ?? 0) > 0) lines.push(format(T.linesErrors, { count: counts.errors }))
+      const cancelled = result?.cancelled === true || result?.cleanup?.cancelled === true
+      if (cancelled) lines.push(T.linesCancelled)
       const cascadeCount = result?.cascade?.count ?? counts.children ?? 0
       if (cascadeCount > 0) lines.push(format(T.cascadeDeleted, { count: cascadeCount }))
       if ((result?.cascade?.errors ?? 0) > 0) lines.push(format(T.cascadeFailed, { count: result.cascade.errors }))
+      if (result?.sessionDeleted === true) lines.push(T.conversationDeleted)
+      else if (cancelled && options.deleteSession === true) lines.push(T.linesSessionNotDeleted)
       return lines
     }
 
-    /** Find the newest undoable snapshot of a workspace and its subagent count. */
-    async function undoPreview(workspacePath) {
+    /**
+     * 回滚主流程：先取预览 → 弹确认（阈值/老快照危险项） → 带进度面板执行。
+     * 进度面板会一直轮询 /jobs，并允许「停止」（已处理的保持）。
+     */
+    let restoreFlowActive = false
+    async function runRestoreFlow(options) {
+      if (restoreFlowActive) return
+      const snapshotId = String(options?.snapshotId ?? '')
+      if (snapshotId === '') return
+      restoreFlowActive = true
       try {
-        const state = await api('/state')
-        const key = normalizePathKey(workspacePath)
-        const snapshot = (state.snapshots || []).find(item =>
-          !item.undoneAt && (key === '' || normalizePathKey(item.workspacePath) === key))
-        if (snapshot === undefined) return { loaded: true, snapshot: null, children: [] }
-        const tree = sessionTree(state.sessions)
-        const ids = tree.descendants(snapshot.sessionId)
-        return { loaded: true, snapshot, children: ids.map(row => ({ id: row.id, title: row.title })) }
-      } catch {
-        return { loaded: false, snapshot: null, children: [] }
+        await runRestoreFlowInner(options)
+      } finally {
+        restoreFlowActive = false
       }
     }
 
-    async function undoByWorkspace(workspacePath) {
-      const preview = await undoPreview(workspacePath)
-      if (preview.loaded && preview.snapshot === null) {
-        showResultDialog('info', T.notice, [T.noSnapshot])
+    async function runRestoreFlowInner(options) {
+      const snapshotId = String(options?.snapshotId ?? '')
+      const deleteSession = options?.deleteSession === true
+      // 预览分析可能遍历大工作区：先显示一个安静的分析提示。
+      const analyzing = openProgress(T.previewLoading, { quiet: true })
+      let plan = null
+      try {
+        const response = await api('/restore/preview', { snapshotId, deleteSession })
+        plan = response?.plan ?? null
+      } catch (error) {
+        showFailure(error)
+        return
+      } finally {
+        analyzing.close()
+      }
+      if (plan === null) return
+      if (plan.busy?.self === true || (plan.busy?.others?.length ?? 0) > 0) {
+        // 执行端也会拒绝，这里提前给出同样的提示。
+        showFailure(new Error(plan.busy?.self === true ? T.previewBusySelf : format(T.previewBusyOther, {
+          names: (plan.busy?.others ?? []).map(row => row.title || shortSessionId(row.id)).join('、'),
+        })))
         return
       }
-      const message = [T.undoConfirm, ...(preview.children.length > 0 ? [cascadeLine(preview.children)] : [])]
-      if (!(await confirmDialog(T.title, message.join('\n\n'), T.restore))) return
-      const progress = openProgress(T.menuUndo)
+      const decision = await openRestorePreviewDialog(plan, options)
+      if (decision === null) return
+      const progress = openJobProgress(deleteSession ? T.menuUndo : T.tabSnapshots)
       try {
-        const result = await api('/undo', { workspacePath, confirmed: true })
-        showResultDialog('success', T.okUndone, restoredLines(result))
+        const body = {
+          snapshotId,
+          confirmed: true,
+          deleteSession,
+          // 旧版删除只认「策略 + 显式勾选」；其余情况服务端只恢复。
+          legacyAck: plan.legacyEligible === true && decision.legacyAck === true,
+          lineRollback: plan.lineRollbackEnabled === true,
+          acknowledgeDelete: decision.acknowledgeDelete === true,
+        }
+        const response = deleteSession
+          ? await api('/undo', body)
+          : await api('/snapshot/restore', body)
+        const cancelled = response?.cancelled === true || response?.cleanup?.cancelled === true
+        showResultDialog(
+          cancelled ? 'info' : 'success',
+          cancelled ? T.jobCancelled : (deleteSession ? T.okUndone : T.okSnapshotRestored),
+          [...restoredLines(response, { deleteSession }), ...(cancelled ? [] : [T.linesSnapshotKept])],
+        )
       } catch (error) {
         showFailure(error)
       } finally {
         progress.close()
         try { window.dispatchEvent(new CustomEvent('conversation-snapshot:refresh')) } catch { }
+      }
+    }
+
+    async function undoByWorkspace(workspacePath) {
+      try {
+        const state = await api('/state')
+        const key = normalizePathKey(workspacePath)
+        const snapshot = (state.snapshots || []).find(item =>
+          !item.undoneAt && (key === '' || normalizePathKey(item.workspacePath) === key))
+        if (snapshot === undefined) {
+          showResultDialog('info', T.notice, [T.noSnapshot])
+          return
+        }
+        await runRestoreFlow({ snapshotId: snapshot.id, deleteSession: true })
+      } catch (error) {
+        showFailure(error)
       }
     }
 
@@ -781,18 +1374,7 @@ window.__ModuleLoader__.load({
           showResultDialog('info', T.notice, [T.noSnapshot])
           return
         }
-        const tree = sessionTree(state.sessions)
-        const children = tree.descendants(snapshot.sessionId).map(row => ({ id: row.id, title: row.title }))
-        const message = [T.undoConfirm, ...(children.length > 0 ? [cascadeLine(children)] : [])]
-        if (!(await confirmDialog(T.title, message.join('\n\n'), T.restore))) return
-        const progress = openProgress(T.menuUndo)
-        try {
-          const result = await api('/undo', { snapshotId: snapshot.id, confirmed: true })
-          showResultDialog('success', T.okUndone, restoredLines(result))
-        } finally {
-          progress.close()
-          try { window.dispatchEvent(new CustomEvent('conversation-snapshot:refresh')) } catch { }
-        }
+        await runRestoreFlow({ snapshotId: snapshot.id, deleteSession: true })
       } catch (error) {
         showFailure(error)
       }
@@ -956,6 +1538,8 @@ window.__ModuleLoader__.load({
       if (plan?.records?.projcache) summary.appendChild(badge('projcache'))
       const scheduleCount = plan?.records?.schedules?.length ?? 0
       if (scheduleCount > 0) summary.appendChild(badge(`${scheduleCount} · ${T.schedules}`))
+      const protectedCount = plan?.totals?.protected ?? plan?.protected?.length ?? 0
+      if (protectedCount > 0) summary.appendChild(badge(format(T.protectedSkipped, { count: protectedCount })))
       if (cascadeCount > 0) {
         summary.appendChild(badge(format(T.childrenCount, { count: cascadeCount })))
         warn.textContent = `${T.deleteDialogWarn} ${format(T.cascadeWillDelete, {
@@ -1294,19 +1878,11 @@ window.__ModuleLoader__.load({
                   h('button', {
                     className: 'dcs-btn', disabled: busy,
                     onClick: async () => {
-                      const children = tree.descendants(row.sessionId).map(child => ({ id: child.id, title: child.title }))
-                      const message = [format(T.restoreConfirm, { title: conversationName(row) })]
-                      if (children.length > 0) message.push(format(T.cascadeWillDeleteShort, { count: children.length }))
-                      if (!window.confirm(message.join('\n\n'))) return
-                      await action(() => api('/snapshot/restore', { snapshotId: row.id, confirmed: true, deleteCreated: true, deleteSession: true }),
-                        T.restore, (response) => ({
-                          title: T.okSnapshotRestored,
-                          lines: [
-                            ...restoredLines(response),
-                            response.sessionDeleted === true ? T.conversationDeleted : '',
-                            T.linesSnapshotKept,
-                          ].filter(line => line !== ''),
-                        }))
+                      await runRestoreFlow({
+                        snapshotId: row.id,
+                        deleteSession: true,
+                        title: conversationName(row),
+                      })
                     },
                   }, T.restore),
                   h('button', {
@@ -1408,6 +1984,8 @@ window.__ModuleLoader__.load({
             h('div', { key: row.path, className: 'dcs-listRow' },
               h('span', { className: 'dcs-mono' }, row.path),
               h('span', { className: 'dcs-muted' }, ` · ${fmtBytes(row.size)}`))))),
+        (plan.totals?.protected ?? 0) === 0 ? null : h('div', { className: 'dcs-muted' },
+          format(T.protectedSkipped, { count: plan.totals.protected })),
         plan.files.shared.length === 0 ? null : h('div', null,
           h('strong', null, T.shared),
           h('div', { className: 'dcs-list' }, plan.files.shared.map(row =>
@@ -1869,6 +2447,26 @@ window.__ModuleLoader__.load({
           }),
           h('span', null, label)),
         h('div', { className: 'dcs-hint' }, hint))
+      const selectField = (key, label, hint, options) => h('div', { className: 'dcs-field' },
+        h('label', null, label),
+        h('select', {
+          className: 'dcs-select', disabled: busy,
+          value: draft[key] ?? options[0].value,
+          onChange: (event) => update(key, event.target.value),
+        }, options.map(option => h('option', { key: option.value, value: option.value }, option.label))),
+        h('div', { className: 'dcs-hint' }, hint))
+      const ledger = state.ledger ?? null
+      const protectedList = Array.isArray(state.protectedRoots) ? state.protectedRoots : []
+      const ledgerPaths = Array.isArray(ledger?.workspaces)
+        ? ledger.workspaces.reduce((sum, row) => sum + (Number(row.paths) || 0), 0)
+        : 0
+      const ledgerUsage = ledger === null
+        ? T.ledgerNoData
+        : format(T.ledgerUsage, {
+          used: fmtBytes(ledger.usedBytes ?? 0),
+          max: fmtBytes(ledger.maxBytes ?? 0),
+          paths: ledgerPaths,
+        })
       return h('div', { className: 'dcs-panel' },
         h('div', { className: 'dcs-field' },
           h('label', null, T.settingsExcludes),
@@ -1890,6 +2488,26 @@ window.__ModuleLoader__.load({
         checkField('aiRepair', T.settingsAiRepair, T.hintAiRepair),
         checkField('hideTitles', T.settingsHideTitles, T.hintHideTitles),
         checkField('timeWindowScan', T.settingsTimeWindow, T.hintTimeWindow),
+        numberField('ledgerMaxBytes', T.settingsLedgerMax, 1024 * 1024, T.hintLedgerMax),
+        numberField('ledgerGraceSeconds', T.settingsLedgerGrace, undefined, T.hintLedgerGrace),
+        checkField('lineRollback', T.settingsLineRollback, T.hintLineRollback),
+        selectField('oldSnapshotPolicy', T.settingsOldSnapshotPolicy, T.hintOldSnapshotPolicy, [
+          { value: 'restore-only', label: T.oldPolicyRestoreOnly },
+          { value: 'legacy-delete', label: T.oldPolicyLegacy },
+        ]),
+        numberField('restoreWarnFiles', T.settingsRestoreWarnFiles, undefined, T.hintRestoreWarnFiles),
+        h('div', { className: 'dcs-field' },
+          h('label', null, T.settingsProtectedRoots),
+          h('div', { className: 'dcs-list' },
+            protectedList.length === 0
+              ? h('div', { className: 'dcs-muted' }, T.none)
+              : protectedList.map(path => h('div', { key: path, className: 'dcs-mono' }, path))),
+          h('div', { className: 'dcs-hint' }, T.hintProtectedRoots)),
+        h('div', { className: 'dcs-field' },
+          h('label', null, ledgerUsage),
+          ledger?.trimmed === true
+            ? h('div', { className: 'dcs-warn' }, `${T.ledgerTrimmed} ${T.ledgerTrimmedHint}`)
+            : null),
         h('div', { className: 'dcs-row' },
           h('button', {
             className: 'dcs-btn dcs-btnPrimary', disabled: busy,

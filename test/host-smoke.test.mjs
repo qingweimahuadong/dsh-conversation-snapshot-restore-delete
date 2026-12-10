@@ -104,6 +104,48 @@ test('routes are registered', () => {
   assert.ok(routes.has('/conversation-snapshot/state'))
   assert.ok(routes.has('/conversation-snapshot/jobs'))
   assert.ok(routes.has('/conversation-snapshot/delete/scan'))
+  assert.ok(routes.has('/conversation-snapshot/restore/preview'))
+  assert.ok(routes.has('/conversation-snapshot/job/cancel'))
+})
+
+test('state exposes the ledger budget and protected roots', async () => {
+  const result = await request('GET', '/conversation-snapshot/state')
+  assert.equal(result.status, 200)
+  assert.ok(result.body.ledger !== null && typeof result.body.ledger === 'object')
+  assert.equal(result.body.ledger.maxBytes, 32 * 1024 * 1024)
+  assert.ok(Array.isArray(result.body.ledger.workspaces))
+  assert.ok(Array.isArray(result.body.protectedRoots))
+  assert.equal(result.body.settings.ledgerGraceSeconds, 120)
+  assert.equal(result.body.settings.lineRollback, false)
+  assert.equal(result.body.settings.oldSnapshotPolicy, 'restore-only')
+  assert.equal(result.body.settings.restoreWarnFiles, 500)
+})
+
+test('restore preview reports an error for an unknown snapshot', async () => {
+  const result = await request('POST', '/conversation-snapshot/restore/preview', {
+    snapshotId: 'snap-does-not-exist',
+  }, { 'x-dsh-conversation-snapshot': '1' })
+  assert.equal(result.status, 400)
+  assert.equal(result.body.ok, false)
+  assert.ok(String(result.body.error).includes('快照不存在'))
+})
+
+test('ledger / rollback settings round-trip', async () => {
+  const updated = await request('POST', '/conversation-snapshot/settings', {
+    settings: {
+      ledgerMaxBytes: 8 * 1024 * 1024,
+      ledgerGraceSeconds: 0,
+      lineRollback: true,
+      oldSnapshotPolicy: 'legacy-delete',
+      restoreWarnFiles: 20,
+    },
+  }, { 'x-dsh-conversation-snapshot': '1' })
+  assert.equal(updated.status, 200)
+  assert.equal(updated.body.settings.ledgerMaxBytes, 8 * 1024 * 1024)
+  assert.equal(updated.body.settings.ledgerGraceSeconds, 0)
+  assert.equal(updated.body.settings.lineRollback, true)
+  assert.equal(updated.body.settings.oldSnapshotPolicy, 'legacy-delete')
+  assert.equal(updated.body.settings.restoreWarnFiles, 20)
 })
 
 test('state lists sessions and snapshots without event text', async () => {
