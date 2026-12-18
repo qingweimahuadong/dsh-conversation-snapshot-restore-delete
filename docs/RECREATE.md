@@ -36,7 +36,7 @@ dsh plugin --profile desktop add https://github.com/<owner>/dsh-conversation-sna
 
 ## 2. 环境与安全边界
 
-- DSH Desktop `>=0.2.2-rc.1 <0.3.0-0`，Windows 10/11 才能用整机备份的离线还原；其他平台仍可快照/删除，但 `desktopFacts()` 不通过。
+- DSH Desktop `>=0.2.2-rc.1 <0.4.0-0`（已在 0.3.0-rc.4 复核），Windows 10/11 才能用整机备份的离线还原；其他平台仍可快照/删除，但 `desktopFacts()` 不通过。
 - 所有 HTTP 路由前缀 `/conversation-snapshot`。
 - 所有 POST 必须带请求头 `x-dsh-conversation-snapshot: 1`；Host 还要校验同源：`host` 为 `127.0.0.1` / `localhost` / `::1`，或 `origin` 为 `dsh-app://app` / loopback / 空。跨站直接 403。
 - body 上限 256 KB。
