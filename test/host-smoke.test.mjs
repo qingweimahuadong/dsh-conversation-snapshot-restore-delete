@@ -49,12 +49,16 @@ const sessions = [{
   sizeBytes: 64,
   location: { path: join(home, 'sessions', '--demo--', 'session-subagent', 'session.v4.jsonl.zstd') },
 }]
+let sessionListDelayMs = 0
 const ctx = {
   get(name) {
     if (name === 'webServer') return webServer
     if (name === 'sessionPersistence') {
       return {
-        list: async () => sessions,
+        list: async () => {
+          if (sessionListDelayMs > 0) await new Promise(resolve => setTimeout(resolve, sessionListDelayMs))
+          return sessions
+        },
         open: async () => ({ read: async () => ({ events: [] }), close: async () => {} }),
       }
     }
@@ -187,18 +191,60 @@ test('cross-site request is rejected', async () => {
 })
 
 test('deleting a conversation cascades its subagent conversations into the trash', async () => {
-  const deleted = await request('POST', '/conversation-snapshot/delete/execute', {
+  sessionListDelayMs = 120
+  const operationId = 'smoke-delete-1'
+  const pending = request('POST', '/conversation-snapshot/delete/execute', {
     sessionId: 'session-1',
+    operationId,
     confirmed: true,
     files: [],
     attachments: true,
     schedules: true,
   }, { 'x-dsh-conversation-snapshot': '1' })
+  const observed = []
+  let lockError = ''
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const listed = await request('GET', `/conversation-snapshot/jobs?operationId=${operationId}`)
+    assert.equal(listed.status, 200)
+    assert.ok(listed.body.jobs.every(job => job.meta?.operationId === operationId))
+    const operation = listed.body.jobs.find(job => job.kind === 'delete-operation')
+    if (operation !== undefined) {
+      observed.push(`${operation.status}:${operation.phase}:${operation.done}/${operation.total}`)
+      if (operation.status === 'running' && lockError === '') {
+        const rival = await request('POST', '/conversation-snapshot/delete/execute', {
+          sessionId: 'session-1',
+          operationId: 'smoke-delete-rival',
+          confirmed: true,
+          files: [],
+          attachments: true,
+          schedules: true,
+        }, { 'x-dsh-conversation-snapshot': '1' })
+        assert.equal(rival.status, 400)
+        lockError = rival.body.error
+      }
+      if (operation.status === 'done') break
+    }
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.ok(observed.some(entry => entry.startsWith('running:')), observed.join(', '))
+  assert.ok(lockError.includes('有任务正在运行'), lockError)
+  const deleted = await pending
   assert.equal(deleted.status, 200)
   assert.equal(deleted.body.ok, true)
   assert.equal(deleted.body.result.cascade.count, 1)
   assert.equal(deleted.body.result.cascade.children[0].id, 'session-subagent')
   assert.equal(deleted.body.result.counts.children, 1)
+
+  const finishedJobs = await request('GET', `/conversation-snapshot/jobs?operationId=${operationId}`)
+  const operation = finishedJobs.body.jobs.find(job => job.kind === 'delete-operation')
+  assert.ok(operation !== undefined)
+  assert.equal(operation.status, 'done')
+  assert.equal(operation.phase, 'finish')
+  assert.equal(operation.done, 1)
+  assert.equal(operation.total, 1)
+  assert.equal(operation.result.ok, true)
+  assert.equal(operation.result.children, 1)
+  assert.equal(operation.result.errors, 0)
 
   const state = await request('GET', '/conversation-snapshot/state')
   const entries = state.body.trash ?? []

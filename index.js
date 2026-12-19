@@ -507,38 +507,74 @@ class Runtime {
     const sessionId = String(body?.sessionId ?? '')
     if (sessionId === '') throw new Error('缺少会话 id')
     if (this.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
-    const plan = await buildDeletionPlan(this.ctx, this.store, sessionId, {
-      timeWindowScan: this.store.settings.timeWindowScan,
+    const operationId = typeof body?.operationId === 'string' ? body.operationId.trim().slice(0, 80) : ''
+    // One outer job spans planning, the main conversation, every descendant
+    // and finalisation. The inner jobs still expose fine-grained progress,
+    // while this record guarantees there is never a "no running job" gap in
+    // the middle of a composite delete.
+    const operation = this.jobs.create('delete-operation', ['prepare', 'main', 'children', 'finish'], {
+      sessionId,
+      ...(operationId === '' ? {} : { operationId }),
     })
-    const allowed = new Set([
-      ...plan.files.created.map(row => row.path),
-      ...plan.files.scanned.map(row => row.path),
-    ])
-    const requested = Array.isArray(body?.files) ? body.files.filter(path => allowed.has(path)) : []
-    const hasSnapshot = this.store.index.sessions[sessionId]?.snapshotId !== undefined
-    const result = await this.withLedgerPaused(async (touched) => {
-      const purged = await purgeSession(this.ctx, this.store, this.jobs, plan, {
-        files: requested,
-        attachments: body?.attachments !== false,
-        schedules: body?.schedules !== false,
+    try {
+      this.jobs.begin(operation, 'prepare')
+      const plan = await buildDeletionPlan(this.ctx, this.store, sessionId, {
+        timeWindowScan: this.store.settings.timeWindowScan,
       })
-      for (const row of purged.removed ?? []) {
-        if (typeof row?.path === 'string' && row.path !== '') touched.add(normalizePath(row.path).toLowerCase())
+      const allowed = new Set([
+        ...plan.files.created.map(row => row.path),
+        ...plan.files.scanned.map(row => row.path),
+      ])
+      const requested = Array.isArray(body?.files) ? body.files.filter(path => allowed.has(path)) : []
+      const hasSnapshot = this.store.index.sessions[sessionId]?.snapshotId !== undefined
+      this.jobs.begin(operation, 'main', 1)
+      const result = await this.withLedgerPaused(async (touched) => {
+        const purged = await purgeSession(this.ctx, this.store, this.jobs, plan, {
+          files: requested,
+          attachments: body?.attachments !== false,
+          schedules: body?.schedules !== false,
+        })
+        for (const row of purged.removed ?? []) {
+          if (typeof row?.path === 'string' && row.path !== '') touched.add(normalizePath(row.path).toLowerCase())
+        }
+        return purged
+      })
+      this.jobs.bump(operation, 0, '')
+
+      // Explicit cascade: every subagent conversation opened by this one is
+      // deleted with it (records, caches, attachments, files it created).
+      const listed = Array.isArray(plan.cascade?.children) ? plan.cascade.children.length : 0
+      const expectedChildren = Math.max(1, listed, Number(plan.cascade?.count) || 0)
+      this.jobs.begin(operation, 'children', expectedChildren)
+      const cascade = await this.withLedgerPaused(() => purgeDescendants(this.ctx, this.store, this.jobs, sessionId, {
+        rootTitle: plan.session.title,
+        timeWindowScan: this.store.settings.timeWindowScan,
+        onProgress: ({ done, total }) => {
+          operation.total = Math.max(1, Number(total) || operation.total)
+          operation.done = Math.max(0, Math.min(operation.total, Number(done) || 0))
+        },
+      }))
+      if (cascade.count === 0) operation.done = operation.total
+
+      this.jobs.begin(operation, 'finish', 1)
+      if (hasSnapshot && body?.deleteSnapshot === true) {
+        const id = this.store.index.sessions[sessionId]?.snapshotId
+        if (typeof id === 'string') await this.store.removeSnapshot(id)
       }
-      return purged
-    })
-    // Explicit cascade: every subagent conversation opened by this one is
-    // deleted with it (records, caches, attachments, files it created).
-    const cascade = await this.withLedgerPaused(() => purgeDescendants(this.ctx, this.store, this.jobs, sessionId, {
-      rootTitle: plan.session.title,
-      timeWindowScan: this.store.settings.timeWindowScan,
-    }))
-    if (result.counts !== undefined) result.counts.children = cascade.count
-    if (hasSnapshot && body?.deleteSnapshot === true) {
-      const id = this.store.index.sessions[sessionId]?.snapshotId
-      if (typeof id === 'string') await this.store.removeSnapshot(id)
+      this.jobs.bump(operation, 0, '')
+      if (result.counts !== undefined) result.counts.children = cascade.count
+      const errorCount = (Number(result.counts?.errors) || 0) + (Number(cascade.errors) || 0)
+      this.jobs.finish(operation, {
+        ok: errorCount === 0,
+        removed: Number(result.counts?.removed) || 0,
+        children: Number(cascade.count) || 0,
+        errors: errorCount,
+      })
+      return { ...result, cascade }
+    } catch (error) {
+      this.jobs.fail(operation, error)
+      throw error
     }
-    return { ...result, cascade }
   }
 
   async deleteWorkspace(body) {
@@ -1012,7 +1048,12 @@ export function apply(ctx) {
       if (job === null) throw new Error('任务不存在')
       return { ok: true, job }
     })],
-    ['/jobs', jsonRoute(async () => ({ ok: true, jobs: runtime.jobs.list().slice(0, 10) }))],
+    ['/jobs', jsonRoute(async (req) => {
+      const operationId = (new URL(req.url, 'http://local').searchParams.get('operationId') ?? '').trim().slice(0, 80)
+      let jobs = runtime.jobs.list()
+      if (operationId !== '') jobs = jobs.filter(job => job?.meta?.operationId === operationId)
+      return { ok: true, jobs: jobs.slice(0, 10) }
+    })],
     ['/job/cancel', jsonRoute(async (req, body) => ({ ok: runtime.jobs.cancel(String(body?.id ?? '')) }))],
     ['/repair', jsonRoute(async (req, body) => {
       if (runtime.store.settings.aiRepair !== true) throw new Error('AI 修复未开启')

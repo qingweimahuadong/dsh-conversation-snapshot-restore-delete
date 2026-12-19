@@ -218,6 +218,12 @@ window.__ModuleLoader__.load({
       jobDone: '处理完成',
       jobCancelled: '已停止，已处理的保持',
       jobStarting: '正在准备…',
+      working: '正在处理，请稍候…',
+      deleteWorking: '删除进行中，请稍候…',
+      deletePhasePrepare: '正在准备删除',
+      deletePhaseMain: '正在删除主对话',
+      deletePhaseChildren: '正在清理子对话',
+      deletePhaseFinish: '正在收尾',
       linesSharedKeep: '共享文件 {count} 个（整文件保留）',
       linesUnownedKeep: '未归属文件 {count} 个（保留）',
       linesProtectedSkip: '受保护目录 {count} 项（跳过）',
@@ -430,6 +436,12 @@ window.__ModuleLoader__.load({
       jobDone: 'Done',
       jobCancelled: 'Stopped; already processed items are kept',
       jobStarting: 'Preparing…',
+      working: 'Working — please wait…',
+      deleteWorking: 'Deletion in progress — please wait…',
+      deletePhasePrepare: 'Preparing to delete',
+      deletePhaseMain: 'Deleting the main conversation',
+      deletePhaseChildren: 'Cleaning up sub-conversations',
+      deletePhaseFinish: 'Finishing up',
       linesSharedKeep: '{count} shared files kept whole',
       linesUnownedKeep: '{count} unowned files kept',
       linesProtectedSkip: '{count} protected items skipped',
@@ -492,6 +504,8 @@ window.__ModuleLoader__.load({
 .dcs-progress{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04))}
 .dcs-bar{height:6px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#111) 14%,transparent);overflow:hidden}
 .dcs-barFill{height:100%;background:#0f62fe;width:0%;transition:width .2s ease-out}
+.dcs-barFill[data-indeterminate="1"]{width:35%!important;animation:dcsIndeterminate 1.1s ease-in-out infinite}
+@keyframes dcsIndeterminate{from{transform:translateX(-120%)}to{transform:translateX(300%)}}
 .dcs-overlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.32)}
 .dcs-card{width:min(560px,92vw);max-height:86vh;overflow:auto;border-radius:12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.15));background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#111);box-shadow:0 20px 60px rgba(0,0,0,.3);padding:16px 18px;display:flex;flex-direction:column;gap:10px;font:13px/20px var(--dsw-font-family,system-ui)}
 .dcs-card h3{margin:0;font-size:15px}
@@ -510,7 +524,7 @@ window.__ModuleLoader__.load({
 .dcs-resultIcon[data-kind="info"]{background:#0f62fe}
 .dcs-resultLines{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
 .dcs-resultLines li{font-size:12px;color:var(--dsw-alias-label-secondary,#555)}
-@media (prefers-reduced-motion: reduce){.dcs-barFill{transition:none}}
+@media (prefers-reduced-motion: reduce){.dcs-barFill{transition:none}.dcs-barFill[data-indeterminate="1"]{animation:none;width:100%!important;opacity:.4}}
 `
 
     let styleEl = null
@@ -692,7 +706,39 @@ window.__ModuleLoader__.load({
       window.setTimeout(() => { window.location.reload() }, 140)
     }
 
-    /** Progress overlay that polls /jobs until no job is running. */
+    function newOperationId(prefix) {
+      return `${prefix || 'operation'}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+    }
+
+    /** Human-readable progress for one job; never claims the request is done. */
+    function progressTextForJob(job) {
+      const phaseLabels = {
+        prepare: T.deletePhasePrepare,
+        main: T.deletePhaseMain,
+        children: T.deletePhaseChildren,
+        finish: T.deletePhaseFinish,
+      }
+      const phase = phaseLabels[job.phase] ?? job.phase ?? ''
+      const total = Number(job.total) > 0 ? Number(job.total) : 0
+      if (total === 0) return T.working
+      const done = Math.max(0, Math.min(total, Number(job.done) || 0))
+      return format(T.progress, { phase: phase || T.working, done, total })
+    }
+
+    /** A targeted operation must be the one that is running; never borrow another job. */
+    function selectProgressJob(jobs, operationId) {
+      const list = Array.isArray(jobs) ? jobs : []
+      if (operationId === '') return list.find(item => item.status === 'running')
+      const job = list.find(item => item.meta?.operationId === operationId)
+      return job !== undefined && job.status === 'running' ? job : undefined
+    }
+
+    /**
+     * Blocking progress overlay. It follows the operation record when the
+     * caller supplied one (otherwise the newest running job for legacy
+     * actions) and never reports completion from a gap in the job list.
+     * Only the caller may close it, after its request has actually settled.
+     */
     function openProgress(title, options = {}) {
       ensureStyle()
       const overlay = document.createElement('div')
@@ -716,25 +762,40 @@ window.__ModuleLoader__.load({
       document.body.appendChild(overlay)
       let closed = false
       let timer = null
+      const operationId = typeof options.operationId === 'string' ? options.operationId : ''
+      const showPending = () => {
+        fill.style.width = '0%'
+        fill.dataset.indeterminate = '1'
+        current.textContent = ''
+        line.textContent = operationId === '' ? T.working : T.deleteWorking
+      }
       if (options.quiet !== true) {
+        showPending()
         timer = setInterval(async () => {
           try {
-            const result = await api('/jobs')
-            const running = (result.jobs || []).filter(job => job.status === 'running')
+            const query = operationId === ''
+              ? '/jobs'
+              : `/jobs?operationId=${encodeURIComponent(operationId)}`
+            const result = await api(query)
             if (closed) return
-            if (running.length === 0) {
-              line.textContent = T.done
-              fill.style.width = '100%'
+            const jobs = Array.isArray(result.jobs) ? result.jobs : []
+            const job = selectProgressJob(jobs, operationId)
+            if (job === undefined) {
+              showPending()
               return
             }
-            const job = running[0]
-            const total = job.total > 0 ? job.total : 0
-            const percent = total > 0 ? Math.min(100, Math.round((job.done / total) * 100)) : 30
-            fill.style.width = `${percent}%`
-            line.textContent = format(T.progress, { phase: job.phase || '', done: job.done, total })
+            const total = Number(job.total) > 0 ? Number(job.total) : 0
+            if (total === 0) {
+              showPending()
+              return
+            }
+            const done = Math.max(0, Math.min(total, Number(job.done) || 0))
+            fill.dataset.indeterminate = '0'
+            fill.style.width = `${Math.round((done / total) * 100)}%`
+            line.textContent = progressTextForJob(job)
             current.textContent = job.current ? format(T.current, { path: job.current }) : ''
           } catch {
-            /* host busy or reloading */
+            /* host busy or reloading: keep the last truthful in-progress view */
           }
         }, 700)
       }
@@ -1637,10 +1698,12 @@ window.__ModuleLoader__.load({
       execute.onclick = async () => {
         if (input.value.trim().toUpperCase() !== 'DELETE') return
         close()
-        const progress = openProgress(T.tabDelete)
+        const operationId = newOperationId('delete')
+        const progress = openProgress(T.tabDelete, { operationId })
         try {
           const response = await api('/delete/execute', {
             sessionId,
+            operationId,
             confirmed: true,
             files: [...selection],
             attachments: attachments.box.checked,
@@ -1758,9 +1821,9 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('conversation-snapshot:refresh', handler)
       }, [refresh])
 
-      const action = async (fn, title, done) => {
+      const action = async (fn, title, done, progressOptions) => {
         setBusy(true)
-        const progress = title === undefined ? null : openProgress(title)
+        const progress = title === undefined ? null : openProgress(title, progressOptions)
         try {
           const result = await fn()
           await refresh()
@@ -1970,9 +2033,10 @@ window.__ModuleLoader__.load({
           }))
         }
         if (!(await confirmDialog(T.confirmDelete, message.join('\n\n'), T.confirmDelete))) return
+        const operationId = newOperationId('delete')
         await action(async () => {
           const response = await api('/delete/execute', {
-            sessionId, confirmed: true, files: selection, attachments: true, schedules: true,
+            sessionId, operationId, confirmed: true, files: selection, attachments: true, schedules: true,
           })
           setResult(response.result)
           return response.result
@@ -1984,7 +2048,7 @@ window.__ModuleLoader__.load({
             (result?.cascade?.errors ?? 0) > 0 ? format(T.cascadeFailed, { count: result.cascade.errors }) : '',
             T.linesTrash,
           ].filter(line => line !== ''),
-        }))
+        }), { operationId })
       }
 
       const createdRows = plan === null ? [] : [...plan.files.created, ...plan.files.scanned]
@@ -2691,6 +2755,11 @@ window.__ModuleLoader__.load({
       try { registerShortcut(ctx) } catch (error) { console.error('[conversation-snapshot] shortcut failed', error) }
     }
 
-    return { name: NS, inject: ['slots', 'contextMenus', 'shortcuts'], apply }
+    const plugin = { name: NS, inject: ['slots', 'contextMenus', 'shortcuts'], apply }
+    Object.defineProperty(plugin, '__test', {
+      value: { newOperationId, progressTextForJob, selectProgressJob },
+      enumerable: false,
+    })
+    return plugin
   },
 })

@@ -363,7 +363,11 @@ test('purgeDescendants moves subagent records and files to owned trash entries',
     const store = new Store(ctx)
     await store.open()
     const jobs = new Jobs()
-    const report = await purgeDescendants(ctx, store, jobs, 'session-main', { rootTitle: '主对话' })
+    const progress = []
+    const report = await purgeDescendants(ctx, store, jobs, 'session-main', {
+      rootTitle: '主对话',
+      onProgress: entry => progress.push(entry),
+    })
     assert.equal(report.count, 1)
     assert.equal(report.children.length, 1)
     assert.equal(report.children[0].id, 'session-child')
@@ -381,6 +385,7 @@ test('purgeDescendants moves subagent records and files to owned trash entries',
     const file = trash.find(row => row.kind === 'created-file' && row.sessionId === 'session-child')
     assert.ok(file !== undefined)
     assert.equal(file.isSubagent, true)
+    assert.deepEqual(progress, [{ done: 1, total: 1, sessionId: 'session-child' }])
     const audit = store.index.cascadeLog.at(-1)
     assert.equal(audit.rootSessionId, 'session-main')
     assert.equal(audit.reason, 'delete')
@@ -738,6 +743,36 @@ test('client UI nests subagent conversations in the dropdown and groups the tras
     clientUrl.searchParams.set('ui-test', String(Date.now()))
     await import(clientUrl.href)
     assert.ok(client !== null && typeof client.apply === 'function')
+    assert.ok(client.__test !== undefined)
+    const operationJob = {
+      id: 'outer', status: 'running', phase: 'children', done: 2, total: 7,
+      meta: { operationId: 'delete-test' },
+    }
+    assert.equal(client.__test.selectProgressJob([], 'delete-test'), undefined)
+    assert.equal(client.__test.selectProgressJob([
+      { id: 'inner', status: 'running', meta: {} },
+      { id: 'other', status: 'running', meta: { operationId: 'delete-other' } },
+    ], 'delete-test'), undefined)
+    assert.equal(client.__test.selectProgressJob([
+      { ...operationJob, status: 'done' },
+      { id: 'inner', status: 'running', meta: {} },
+    ], 'delete-test'), undefined)
+    assert.equal(client.__test.selectProgressJob([
+      { id: 'inner', status: 'running', meta: {} }, operationJob,
+    ], 'delete-test'), operationJob)
+    const childProgress = client.__test.progressTextForJob(operationJob)
+    assert.ok(childProgress.includes('正在清理子对话'), childProgress)
+    assert.ok(childProgress.includes('2/7'), childProgress)
+    assert.equal(childProgress.includes('完成'), false)
+    assert.match(client.__test.newOperationId('delete'), /^delete-[a-z0-9]+-[a-z0-9]+$/)
+    const clientSource = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+    const progressSource = clientSource.slice(
+      clientSource.indexOf('function openProgress('),
+      clientSource.indexOf('function confirmDialog('),
+    )
+    assert.equal(/line\.textContent\s*=\s*T\.done/.test(progressSource), false)
+    assert.match(progressSource, /showPending\(\)/)
+    assert.match(progressSource, /selectProgressJob\(jobs, operationId\)/)
 
     const slots = {
       inject(_name, fn) { fn(); return () => {} },
@@ -1645,4 +1680,3 @@ test('report totals stay exact when sample lists are truncated', async () => {
     await rm(root, { recursive: true, force: true })
   })
 })
-
