@@ -1,5 +1,7 @@
 # dsh-conversation-snapshot-restore-delete
 
+> **v1.3.5 · DSH 0.3.0-rc.5 revalidation (2026-12-25):** loaded as an active Host plugin on DSH Desktop 0.3.0-rc.5. The core + host smoke suites pass **49/49**, and the unchanged `>=0.2.2-rc.1 <0.4.0-0` range accepts rc.5. Existing snapshots, trash and settings need no migration.
+
 对话快照 · 回滚 · 删除 · 备份 —— 一个 DSH 插件，给每个新对话拍快照、记「这个对话改了哪些文件」，回滚时按归属把本对话产生的东西删干净，同时不碰别的对话、工具链和插件源码；旧对话可以删干净；整份 DSH 还能备份和还原。
 
 它主要解决三类麻烦：
