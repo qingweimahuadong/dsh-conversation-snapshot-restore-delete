@@ -1,5 +1,7 @@
 # dsh-conversation-snapshot-restore-delete
 
+> **v2.0.1 · DSH 0.4.0-rc.1 stability fixes (2026-12-28):** new-session snapshots now wait for the workspace attach before capturing `workspaceId`/environment roots; workspace deletion preflights every member and aborts before unregistering or moving folders if a member is running or any deletion fails; a workspace's own subagent/side conversations no longer make its roots look shared; standalone subagent deletion is refused early with a message guiding the user to the main conversation; and DSH 0.4 schedule discovery now reads `{items}` across active/paused states and removes both session-target and workspace-target tasks. Supported range remains `engines.dsh: ^0.4.0-rc.1`.
+
 > **v2.0.0 · DSH 0.4.0-rc.1 workspace migration (2026-12-28):** supported range is now `engines.dsh: ^0.4.0-rc.1`. Workspace membership is resolved by workspace/session IDs, snapshots and backups cover every environment directory, and deletion uses the official session lifecycle. Legacy single-folder snapshots and trash records remain readable and restorable; destructive tests run only in temporary DSH homes.
 
 > **v1.3.5 · DSH 0.3.0-rc.5 revalidation (2026-12-25):** loaded as an active Host plugin on DSH Desktop 0.3.0-rc.5. The core + host smoke suites pass **49/49**, and the unchanged `>=0.2.2-rc.1 <0.4.0-0` range accepts rc.5. Existing snapshots, trash and settings need no migration.
@@ -18,7 +20,7 @@
 
 设置页里多一页「对话清理」，五个标签：
 
-- **快照**：每个新对话创建时自动拍一份快照（工作目录文件 + DSH 账本），列出对话、时间、文件数、占用、状态；可以还原或删除快照。还原先弹**回滚预览**：会删哪些（按顶层目录汇总、可展开）、会恢复哪些、哪些共享/未归属/受保护/被别的对话改过而保留；确认后带着进度面板执行，可以随时**停止**（已处理的保持）。快照名称用「开启「标题」新对话前的快照」这种人类可读格式，支持勾选批量删除；快照不收录插件自身代码，还原时也不会动插件目录。
+- **快照**：每个新对话创建时自动拍一份快照（工作目录文件 + DSH 账本），列出对话、时间、文件数、占用、状态；可以还原或删除快照。新会话快照会等 DSH 完成工作区挂载后再采集，记录 `workspaceId`/`environmentId` 和全部环境目录，避免只拍到主目录。还原先弹**回滚预览**：会删哪些（按顶层目录汇总、可展开）、会恢复哪些、哪些共享/未归属/受保护/被别的对话改过而保留；确认后带着进度面板执行，可以随时**停止**（已处理的保持）。快照名称用「开启「标题」新对话前的快照」这种人类可读格式，支持勾选批量删除；快照不收录插件自身代码，还原时也不会动插件目录。
 - **删除对话**：选一个旧对话（可以是安装插件之前的、已归档的，甚至 `Content Exists Risk` 报错的），扫描出「它的记录 / 它新建的文件 / 被改的老文件 / 仍被别的对话使用的文件 / 附件 / 定时任务」，逐项确认后删除。所有文件先移入回收站；删完自动做一次残留检查。下拉列表里子智能体对话会缩进挂在主对话下面（主对话行显示「N 个子对话」），不会和主对话平级出现；删除主对话时会连带删除跟随它的子对话，确认框会写明数量。
 - **对话回收站**：按对话分组列出删除对话、彻底删除工作区、还原快照时移走的文件与会话目录，可整组或逐项还原/彻底删除。子智能体对话作为「子对话」挂在主对话分组下面，并标明「属于《主对话标题》」；删除主对话时连带删掉的子对话也会在主的对话记录里留痕。还原对话会把它重新挂回原工作区，并自动刷新页面、提示“已还原对话，列表已刷新”。删除快照**不进**这个回收站，是直接删除。
 - **备份**：像 Windows 还原点，把 `~/.dsh` 和所有已登记工作区存成一份备份；还原时关闭 DSH、离线恢复、再自动启动。备份清单不收录插件自身代码，还原也不会动插件目录。还原期间会弹出一个 cmd 风格的进度窗口，进度条走满后 DSH 自动打开、窗口自动关闭；这期间不要手动打开 DSH。
@@ -27,7 +29,7 @@
 每个对话行右侧的「⋯」菜单里多一项 **删除对话…**：先扫描这个对话创建的内容，勾选后输入 `DELETE` 确认；工作区标题的「⋯」菜单里还有两项：
 
 - **撤销新对话**：撤掉这个工作区最近一次新对话，删掉对话并还原它改动的文件（快捷键默认 `Ctrl+Alt+Z`，可在设置 → 快捷键里改）；
-- **彻底删除工作区…**：逐个停止/删除本工作区所有对话，移除工作区，带风险须知和免责声明确认框。
+- **彻底删除工作区…**：先全量预检本工作区所有成员对话，再删除对话、移除工作区，带风险须知和免责声明确认框。若有对话仍在运行、扫描失败或任一对话删除失败，会中止并保留工作区、文件夹和快照，返回错误供处理后重试；把工作区自己的子智能体/旁支后代视为内部成员，不会因此把目录误判为共享。
 
 每次由你触发的操作结束后都会弹一个结果框（成功 / 失败 / 提示）并响一声；自动快照在后台完成，不弹框。
 
@@ -85,7 +87,7 @@
 开启智能体团队协作后，子智能体会产生自己的会话（会话头里 `origin: 'subagent'`、`parentSession` 指向主对话）。插件把它们当成主对话的附属，而不是平级的独立对话：
 
 - **变更账本**：子会话写入账本时解析到根主对话 id，所以主对话回滚时子会话创建/修改的文件也算本对话的；不同根对话才算 shared。
-- **删除对话的下拉**：主对话在前，子对话缩进一排接一排挂在它下面（`└─ 子对话：…`），主对话那一行显示「N 个子对话」；父对话已经不在列表里的子对话归入「孤立子对话」分组并注明。子对话仍可单独选中删除，但不会再和主对话平级出现。
+- **删除对话的下拉**：主对话在前，子对话缩进一排接一排挂在它下面（`└─ 子对话：…`），主对话那一行显示「N 个子对话」；父对话已经不在列表里的子对话归入「孤立子对话」分组并注明。主对话仍存在时，DSH 0.4 不允许单独删除子对话；插件会在扫描前阻止并提示改为删除或回滚主对话（会连同子对话一起删除）。原父对话已不存在的孤立子对话仍可单独清理。
 - **级联删除**：在快照页还原（回滚这次对话）、对话 ⋯ 菜单「删除对话…」、工作区菜单「撤销新对话」、删除对话页执行删除时，都会连同该对话的全部子会话一起删除——包括子会话的会话目录、投影缓存、子会话自己创建的文件、附件和定时任务。删除前的确认框会明确写「将同时删除 N 个子对话」，结果框会报告实际删掉了几个。
 - **回收站归属**：回收站按对话分组显示（对话分组头 + 其下条目），主对话分组的头下面能看到「删除这个对话时，一并删除了 N 个子对话」的留痕；子对话的条目单独成小组，标题是「子对话《子标题》 · 属于《主对话标题》」。组头提供「还原整组 / 彻底删除整组」，会把主对话和它的子对话一起处理；每一行也可以单独还原或彻底删除。
 - **不连带的范围**：快照只为新开的普通对话创建，子会话没有自己的快照；回滚时子会话写出的文件按账本归属由主对话的回滚一起移入回收站；和这棵对话树之外的其他对话共享的文件仍然保留。旧版本留下的回收站条目没有归属信息时归到「未知对话」组，仍可单独还原或彻底删除。
@@ -108,8 +110,8 @@
 
 ## 兼容性
 
-- 当前声明范围 `engines.dsh: >=0.2.2-rc.1 <0.4.0-0`；已在 **DSH 0.3.0-rc.4 Desktop（Windows）** 上加载并重跑测试（49/49）。
-- DSH 0.3.0-rc.4 只调整了 Bash 工具省略 `description` 时的执行与终端卡片显示，没有改动本插件使用的会话、持久化、文件监听或客户端接口。本插件不依赖工具描述字段，读取会话时只取工具名与实参等元数据；已有快照、回收站和设置无需迁移。
+- 当前声明范围 `engines.dsh: ^0.4.0-rc.1`，兼容基线为 **DSH 0.4.0-rc.1**；完整测试使用临时 DSH home 和离线 host/route 假件运行，不接触真实 profile 或设备。`npm test` 全量 76 项通过（49 项 core/host-smoke、18 项 v3 引擎、9 项 v3 host 路由）。
+- DSH 0.4 的 workspace v3（`defaultEnvironmentId`/`environments` 多目录、`sessionIds` 归属）、官方 `deleteSession`/`session-stop` 生命周期、Schedule v3 的 `{items}` 列表及 workspace/target 模型均按 0.4 接口处理；兼容性测试覆盖多根目录、自动快照等待 workspace attach、工作区删除失败保护、子智能体归属边界和定时任务清理。
 
 ## 安装
 
@@ -128,7 +130,7 @@ mklink /J "%USERPROFILE%\.dsh\profiles\desktop\node_modules\dsh-conversation-sna
 ## 数据位置
 
 - 快照与回收站：`$DSH_HOME/conversation-snapshot/`（`index.json`、`manifests/`、`blobs/`、`ledger/`、`trash/`、`changes/`、`plugin.log`）。
-  - `index.json` 现在是版本 2：新增 `cascadeLog`（最近 100 次级联删除的审计记录）。旧版本（版本 1）的 `index.json` 打开时自动迁移，快照、备份、设置原样保留。本次新增的账本相关设置项缺失时自动补默认值，不升版本。
+  - `index.json` 当前是版本 3：包含 workspaceId 桶、环境根目录和 `cascadeLog`（最近 100 次级联删除的审计记录）。旧版本 1/2 的 `index.json` 打开时自动迁移，快照、备份、设置原样保留。
   - `changes/<workspaceKey>-<YYYY-MM-DD>.jsonl`：变更账本，一行一条 `{t,p,s,o,h,z}`（时间、相对路径、根会话 id、操作 c/m/d、sha256、字节数），只追加；超过 `ledgerMaxBytes` 时自动从旧到新裁剪到 80%，并写一条 `plugin.log`、在设置页显示黄色提示。
   - 快照记录里有 `ledgerEra: true`（本版本拍的快照）与 `coverage`；manifest 里有 `coverage: full|partial`、`skippedTotal`（因超单文件上限/条目过多/读失败没进清单的真实数量）和最多 200 条 `skipped` 样本。没有这些字段的旧记录会被当成老快照/覆盖未知，按最保守的方式处理。
   - `changes/<workspaceKey>.lines.json`：行级归属（`segs: [{from,to,s}]` + 内容哈希），回滚按行删改时用。

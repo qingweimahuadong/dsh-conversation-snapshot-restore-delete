@@ -18,6 +18,7 @@ const { deletionSetOf, descendantsOf } = await import('../lib/sessions.js')
 const {
   workspaceDirectorySafety, sessionRoots, listWorkspaces, normalizeWorkspace,
 } = await import('../lib/workspace.js')
+const { captureLedger } = await import('../lib/ledger.js')
 const { WorkspaceWatchers } = await import('../lib/watch.js')
 const {
   createBackup, inspectBackupRestore, startRestore, backupCompatibility, runtimeInfo,
@@ -564,6 +565,46 @@ test('v3 session cwd outside workspace main dir captures both and attributes cha
   })
 })
 
+test('v3 snapshot acquisition waits for workspace attach before capturing environment roots', async () => {
+  await withTempHome(async (home) => {
+    const main = await makeDir('dsh-cs-v3-wait-main-')
+    const extra = await makeDir('dsh-cs-v3-wait-extra-')
+    await writeFiles(main, { 'main.txt': 'main' })
+    await writeFiles(extra, { 'extra.txt': 'extra' })
+    const now = Date.now()
+    const row = { id: 'session-wait', cwd: main, createdAt: now - 1000, origin: null, parentSession: null }
+    await seedRows(home, [row])
+    const host = makeV3Host({
+      home,
+      workspaceSpecs: [{ id: 'w-wait', title: '等待挂载', environmentId: 'env-wait', roots: [main, extra], sessionIds: [] }],
+      sessionRows: [row],
+    })
+    const store = new Store(host.ctx)
+    await store.open()
+    const jobs = new Jobs()
+    // This is the real session/created order: membership is attached later.
+    const pending = captureSnapshot(host.ctx, store, jobs, { header: row }, {
+      reason: 'session-created',
+      waitForWorkspace: true,
+      waitForWorkspaceMs: 2000,
+      waitForWorkspacePollMs: 20,
+    })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(store.allSnapshots().length, 0)
+    await host.entities[0].attachSession(row.id)
+    const record = await pending
+    assert.ok(record !== null)
+    assert.equal(record.workspaceId, 'w-wait')
+    assert.equal(record.environmentId, 'env-wait')
+    assert.deepEqual(record.roots.map(item => item.path).sort(), [main, extra].sort())
+    assert.equal(store.snapshotsForWorkspace('w-wait').some(item => item.id === record.id), true)
+    const manifest = await store.readManifest(record.id)
+    assert.deepEqual(manifestRoots(manifest).map(item => item.path).sort(), [main, extra].sort())
+    await rm(main, { recursive: true, force: true })
+    await rm(extra, { recursive: true, force: true })
+  })
+})
+
 // ── official deletion lifecycle, trash retention, undo ──────────────────────
 
 test('v3 deletion retains records then uses official deleteSession; session-stop releases handles', async () => {
@@ -707,6 +748,142 @@ test('v3 deletion without a registry refuses a live session (never bypasses lock
   })
 })
 
+test('v3 schedule discovery reads DSH 0.4 items across active and paused states', async () => {
+  await withTempHome(async (home) => {
+    const root = await makeDir('dsh-cs-v3-schedule-')
+    const now = Date.now()
+    const rows = [{ id: 'session-main', cwd: root, createdAt: now - 2000, origin: null, parentSession: null }]
+    await seedRows(home, rows)
+    const tasks = [
+      { id: 'task-active', title: 'active', status: 'active', target: { kind: 'session', sessionId: 'session-main' } },
+      { id: 'task-paused', title: 'paused', status: 'paused', target: { kind: 'session', sessionId: 'session-main' } },
+      { id: 'task-new', title: 'new', status: 'active', target: { kind: 'new', create: { workspaceId: 'w-sched' } } },
+      { id: 'task-once', title: 'once', status: 'paused', target: { kind: 'new_once', sessionId: 'reserved-session', create: { workspaceId: 'w-sched' } } },
+      { id: 'task-other', title: 'other', status: 'active', target: { kind: 'session', sessionId: 'someone-else' } },
+    ]
+    const calls = { list: [], edit: [] }
+    const schedule = {
+      async list(request = {}) {
+        calls.list.push({ ...request })
+        const limit = request.limit ?? 100
+        const offset = request.offset ?? 0
+        const filtered = tasks.filter(task => request.active === undefined
+          || (task.status === 'active') === request.active)
+        const items = filtered.slice(offset, offset + limit)
+        return { items, shown: items.length, total: filtered.length, limit, offset }
+      },
+      async edit(request) {
+        calls.edit.push({ ...request })
+        return { id: request.id, deleted: true }
+      },
+    }
+    const host = makeV3Host({
+      home,
+      workspaceSpecs: [{ id: 'w-sched', title: '定时', environmentId: 'env-sched', roots: [root], sessionIds: ['session-main'] }],
+      sessionRows: rows,
+      schedule,
+    })
+    const store = new Store(host.ctx)
+    await store.open()
+    const plan = await buildDeletionPlan(host.ctx, store, 'session-main')
+    assert.deepEqual(plan.records.schedules.map(row => row.id).sort(), ['task-active', 'task-paused'])
+    assert.equal(calls.list.length, 1)
+    assert.equal('active' in calls.list[0], false)
+    assert.equal(calls.list[0].limit, 500)
+    const ledger = await captureLedger(host.ctx)
+    assert.deepEqual(ledger.schedules.map(row => row.id).sort(), tasks.map(task => task.id).sort())
+    const workspaceTask = ledger.schedules.find(row => row.id === 'task-new')
+    assert.equal(workspaceTask.targetWorkspaceId, 'w-sched')
+    const reservedTask = ledger.schedules.find(row => row.id === 'task-once')
+    assert.equal(reservedTask.targetSessionId, 'reserved-session')
+    assert.equal(reservedTask.targetWorkspaceId, 'w-sched')
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('v3 session schedule cleanup waits for successful official deletion', async () => {
+  await withTempHome(async (home) => {
+    const root = await makeDir('dsh-cs-v3-sched-fail-')
+    const now = Date.now()
+    const rows = [{ id: 'session-main', cwd: root, createdAt: now - 2000, origin: null, parentSession: null }]
+    await seedRows(home, rows)
+    const tasks = [
+      { id: 'task-a', title: 'a', status: 'active', target: { kind: 'session', sessionId: 'session-main' } },
+      { id: 'task-p', title: 'p', status: 'paused', target: { kind: 'session', sessionId: 'session-main' } },
+    ]
+    const edits = []
+    const host = makeV3Host({
+      home,
+      workspaceSpecs: [{ id: 'w-sched-fail', title: '失败', environmentId: 'env-sf', roots: [root], sessionIds: ['session-main'] }],
+      sessionRows: rows,
+      failDelete: true,
+      schedule: {
+        async list(request = {}) {
+          const limit = request.limit ?? 100
+          const offset = request.offset ?? 0
+          const filtered = tasks.filter(task => request.active === undefined
+            || (task.status === 'active') === request.active)
+          const items = filtered.slice(offset, offset + limit)
+          return { items, shown: items.length, total: filtered.length, limit, offset }
+        },
+        async edit(request) { edits.push({ ...request }); return { id: request.id, deleted: true } },
+      },
+    })
+    const store = new Store(host.ctx)
+    await store.open()
+    const jobs = new Jobs()
+    const plan = await buildDeletionPlan(host.ctx, store, 'session-main')
+    assert.equal(plan.records.schedules.length, 2)
+    await assert.rejects(
+      () => purgeSession(host.ctx, store, jobs, plan, { files: [], attachments: false, schedules: true }),
+      /still held|write-lock|locks/i,
+    )
+    assert.equal(edits.length, 0)
+    assert.equal(tasks.length, 2)
+    assert.equal(existsSync(join(home, 'sessions', 'proj', 'session-main', 'session.v4.jsonl.zstd')), true)
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
+test('v3 purgeSession refuses standalone subagent deletion before records or schedules', async () => {
+  await withTempHome(async (home) => {
+    const root = await makeDir('dsh-cs-v3-child-block-')
+    const now = Date.now()
+    const rows = [
+      { id: 'session-main', cwd: root, createdAt: now - 3000, origin: null, parentSession: null },
+      { id: 'session-child', cwd: root, createdAt: now - 2000, origin: 'subagent', parentSession: 'session-main' },
+    ]
+    await seedRows(home, rows, { 'session-main': '主对话', 'session-child': '子对话' })
+    const edits = []
+    const host = makeV3Host({
+      home,
+      workspaceSpecs: [],
+      sessionRows: rows,
+      schedule: {
+        async list() {
+          return {
+            items: [{ id: 'task-child', title: 'child', status: 'paused', target: { kind: 'session', sessionId: 'session-child' } }],
+            shown: 1, total: 1, limit: 500, offset: 0,
+          }
+        },
+        async edit(request) { edits.push({ ...request }); return { id: request.id, deleted: true } },
+      },
+    })
+    const store = new Store(host.ctx)
+    await store.open()
+    const jobs = new Jobs()
+    const plan = await buildDeletionPlan(host.ctx, store, 'session-child')
+    await assert.rejects(
+      () => purgeSession(host.ctx, store, jobs, plan, { files: [], attachments: false, schedules: true }),
+      /不能单独删除子智能体对话/,
+    )
+    assert.equal(host.calls.delete.length, 0)
+    assert.equal(edits.length, 0)
+    assert.equal(existsSync(join(home, 'sessions', 'proj', 'session-child', 'session.v4.jsonl.zstd')), true)
+    await rm(root, { recursive: true, force: true })
+  })
+})
+
 test('v3 undo restores files and deletes the session tree through the official lifecycle', async () => {
   await withTempHome(async (home) => {
     const root = await makeDir('dsh-cs-v3-undo-')
@@ -791,6 +968,34 @@ test('v3 workspaceDirectorySafety marks shared/containing roots as non-exclusive
     await rm(exclusive, { recursive: true, force: true })
     await rm(nested, { recursive: true, force: true })
   })
+})
+
+test('v3 workspaceDirectorySafety treats own subagent and side descendants as internal', async () => {
+  const root = await makeDir('dsh-cs-v3-safe-own-')
+  try {
+    const workspace = {
+      id: 'w-own', title: 'Own', roots: [root], sessionIds: ['s-root'], raw: { sessionIds: ['s-root'] },
+    }
+    const rows = [
+      { id: 's-root', cwd: root, createdAt: 1, origin: null, parentSession: null },
+      { id: 's-sub', cwd: root, createdAt: 2, origin: 'subagent', parentSession: 's-root' },
+      { id: 's-side', cwd: root, createdAt: 3, origin: 'side', parentSession: 's-root' },
+    ]
+    const own = await workspaceDirectorySafety(fakeCtx, workspace, { workspaces: [workspace], sessions: rows })
+    assert.equal(own.roots[0].exclusive, true)
+    assert.deepEqual(own.roots[0].sharedWith, [])
+    assert.deepEqual(own.protectedDirs, [])
+    // A Session outside that tree still protects the root.
+    const foreign = { id: 's-foreign', cwd: root, createdAt: 4, origin: null, parentSession: null }
+    const shared = await workspaceDirectorySafety(fakeCtx, workspace, {
+      workspaces: [workspace], sessions: [...rows, foreign],
+    })
+    assert.equal(shared.roots[0].exclusive, false)
+    assert.ok(shared.roots[0].sharedWith.some(item => item.sessionId === 's-foreign'))
+    assert.ok(shared.protectedDirs.some(item => item.sessionId === 's-foreign'))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 // ── backup schema / version behavior ────────────────────────────────────────

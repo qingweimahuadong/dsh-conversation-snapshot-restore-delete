@@ -36,7 +36,7 @@ dsh plugin --profile desktop add https://github.com/<owner>/dsh-conversation-sna
 
 ## 2. 环境与安全边界
 
-- DSH Desktop `>=0.2.2-rc.1 <0.4.0-0`（已在 0.3.0-rc.4 复核），Windows 10/11 才能用整机备份的离线还原；其他平台仍可快照/删除，但 `desktopFacts()` 不通过。
+- DSH Desktop `^0.4.0-rc.1`（基线 0.4.0-rc.1），Windows 10/11 才能用整机备份的离线还原；其他平台仍可快照/删除，但 `desktopFacts()` 不通过。
 - 所有 HTTP 路由前缀 `/conversation-snapshot`。
 - 所有 POST 必须带请求头 `x-dsh-conversation-snapshot: 1`；Host 还要校验同源：`host` 为 `127.0.0.1` / `localhost` / `::1`，或 `origin` 为 `dsh-app://app` / loopback / 空。跨站直接 403。
 - body 上限 256 KB。
@@ -56,6 +56,8 @@ lib/lines.js             行级归属：LRU 上一版内容、自实现 LCS diff
 lib/jobs.js              内存任务；create() 上挂 step/bump；snapshot 带 cancelRequested
 lib/walk.js              元数据遍历；compileExcludes；skip/onSkip 回调
 lib/ledger.js            DSH 归属/归档/置顶/定时任务/配置/目录清单
+lib/workspace.js         DSH 0.4 workspace v3 归属/环境根、等待挂载、目录安全边界
+lib/schedule.js          DSH 0.4 schedule `{items}` 分页、全状态读取、session/workspace 目标匹配
 lib/snapshot.js          拍快照、回滚分析（analyseRestore）、回滚预览（previewRestore）、带取消的回滚执行
 lib/sessions.js          listSessions/readEvents/readTitle/sessionDirectories/projectCacheFile/extractTraces/descendantsOf/ownershipFor
 lib/scan.js              buildDeletionPlan（时间窗、created/modified/shared/delivered/scanned、cascade 子会话列表、protected 计数）
@@ -88,9 +90,12 @@ restore-progress.ps1     可见进度窗口（UTF-8 BOM），读 restore-progres
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "settings": { ... },
-  "workspaces": { "<hash>": { "path": "...", "snapshots": [ ... ] } },
+  "workspaces": {
+    "<workspaceId>": { "workspaceId": "...", "title": "...", "environmentId": "...", "roots": [], "snapshots": [ ... ] },
+    "<legacyPathHash>": { "path": "...", "snapshots": [ ... ] }
+  },
   "sessions": { "<sessionId>": { "snapshotId": "snap-...", "createdAt": 0, "lastActivityAt": 0 } },
   "backups": [ { "id": "bk-...", "name": "...", "createdAt": 0, "dir": "...", "sources": [], "files": 0, "bytesRaw": 0, "bytesStored": 0 } ],
   "cascadeLog": [ { "at": "ISO", "reason": "delete|rollback", "rootSessionId": "...", "rootTitle": "...", "children": [{ "id": "...", "title": "..." }], "removed": 0, "errors": 0 } ],
@@ -98,7 +103,7 @@ restore-progress.ps1     可见进度窗口（UTF-8 BOM），读 restore-progres
 }
 ```
 
-- 旧版本是 `version: 1`（没有 `cascadeLog`）。`Store.open()` 必须走一个迁移函数：补 `version: 2`、补 `cascadeLog: []`、把 `workspaces[*].snapshots` 和 `sessions` 规整成对象/数组，保留原有设置、快照、备份、未知字段；只有版本号变化时重写文件一次。不要因为版本陌生就清空数据。
+- 旧版本是 1/2。`Store.open()` 必须走迁移函数：补 `version: 3`、补 `cascadeLog: []`、把旧路径桶按会话归属/唯一主目录迁移到 workspaceId 桶，并规整 `workspaces[*].snapshots` 和 `sessions`；保留原有设置、快照、备份、未知字段。无法唯一归类的旧快照保留在旧路径桶中，只有版本号变化时重写文件一次。不要因为版本陌生就清空数据。
 - `cascadeLog` 只保留最近 100 条，`recordCascade()` 追加；`/state` 返回最近 20 条给回收站页做审计展示。
 
 ### 4.2 settings 默认值
@@ -247,8 +252,8 @@ $DSH_HOME/conversation-snapshot/changes/
 - 运行判断（账本归属用）：`ctx.get('agents')?.list()` 返回 live agent 数组，`agent.status === 'running'` 才是正在跑；`agent.session.header` 里有 `id/cwd/origin/parentSession`。`agents.get(sessionId)?.status === 'running'` 也可用。不要用 `sessions.get()` 猜运行状态。
 - 文件监听：`fs.watch(root, { recursive: true }, (event, filename) => ...)`；Windows/Node 24 原生支持 recursive。监听启动/异常时 try/catch 降级，只记一次 warning，不能影响插件其它功能。
 - 子智能体会话：`listSessions` 出来的 header 带 `origin === 'subagent'` 和 `parentSession`（父会话 id）；用 `descendantsOf()` 递归建树，不要读事件正文判断。UI 的 `state.sessions` 也要带 `origin/parentSession/isSubagent`，前端才能把子会话挂在主对话下面。
-- 工作区：`ctx.get('workspaceRegistry')`；有 `archivedSessionIds`、`pinnedSessionIds`、`list()`；workspace 实体有 `attachSession(id)`、`detachSession(id)`；`attachSession` 要求 session header 的 cwd 与 workspace.path 完全一致（realpath 后）。
-- 定时任务：`ctx.get('schedule')`，`list({active:false, limit:500})`；**limit 最大 500**，写 5000 会报 `limit must be 1-500`。
+- 工作区：`ctx.get('workspaceRegistry')`；有 `archivedSessionIds`、`pinnedSessionIds`、`list()`、`get(id)`、`resolveBySession(id)`、`delete(id)`、`deleteSession(id)`；workspace 实体用 `defaultEnvironmentId` + `environments.require(id).resources` 保存多目录，成员归属是 `sessionIds`，**不再有 `workspace.path`/`status()`**；`attachSession(id)` 不按 cwd 判断归属。子智能体/旁支会话不在工作区账号里，但删除主会话时由 `deleteSession` 级联；本工作区成员的后代不能算外部共享。
+- 定时任务：`ctx.get('schedule')`，0.4 的 `list()` 返回 `{items, shown, total, limit, offset}`（最大 limit 500），`active:false` 只返回 paused/ended；要拿全部任务必须不传 `active` 并翻页。目标可能在 `target.sessionId`（session/new_once）或 `target.create.workspaceId`（new/new_once）。
 - LLM：`ctx.llm.stream()`；只发元数据，不建会话、不落盘、日志不存回复文本。
 - 客户端：`ctx.slots.inject('settings.section', ...)`、`ctx.contextMenus.register({ target:'session'|'workspace' })`、`ctx.slots.inject('contextMenu.icon', ...)`、`ctx.shortcuts.register(...)`。
 
@@ -264,6 +269,7 @@ $DSH_HOME/conversation-snapshot/changes/
 
 phases：`ledger` → `walk` → `content` → `finish`。
 
+0. 归属等待：`session/created` 早于 DSH 的 workspace attach。自动快照先有界轮询 `workspaceRegistry.resolveBySession(sessionId)`（默认最多 5 秒，首个 user message / tool pre-execute 可提前结束等待），再解析 `environmentId`、全部环境目录和 cwd；不能只按当时的 cwd 定稿。回归测试必须模拟“先 `session/created`、后 attach”。
 1. 账本：`captureLedger(ctx)`，存 `ledger/<id>.json`；失败只记 warning，不阻止快照。
 2. 遍历：`walkTree(cwd, {excludes, includeAll, maxFileBytes, job, skip: abs => isPluginPath(abs) || isProtectedPath(abs)})`。
 3. 内容：对每个文件，若上一份 manifest 有相同 `rel + size + mtime` 且 blob 存在，复用 blob；否则读文件、sha256、`putBlob`（gzip、按 hash 去重）。
@@ -392,7 +398,7 @@ phases：`detach` → `records` → `files` → `attachments` → `verify`。
 - records：session 目录、projcache 用 `trashAdd`，meta 带 `sessionId, workspaceId, title`。
 - files：只处理用户勾选且仍存在、真实路径在 cwd 内、不是 symlink 的文件；`trashAdd(path,'created-file',{name:'file-<basename>',sessionId})`。
 - attachments：`trashAdd(path,'attachment',{name:'attachment-<id>',sessionId})`；shared 跳过。
-- schedules：`schedule.edit({id, action:'delete'})`。
+- schedules：只在官方删除/回退成功之后按 `target.sessionId`/`target.create.workspaceId` 清理（先读 `{items}` 全状态任务）；删除失败不得提前删任务；`schedule.edit` 返回 `schedule_not_found` 视为 DSH 已处理。
 - verify：`residueScan`；返回 `{ok, removed, errors, residue, counts}`；`ctx.emit('api-session/removed', sessionId)`。
 - 删除是可恢复的：所有东西进插件回收站，默认 7 天清理。
 
@@ -400,15 +406,19 @@ phases：`detach` → `records` → `files` → `attachments` → `verify`。
 
 Agent Teams 的子会话在会话头里是 `origin: 'subagent'` + `parentSession: <父会话 id>`，`lib/sessions.js` 用 `descendantsOf(sessions, rootId)` 递归建树（带 seen 集合防环，按 `createdAt` 升序，附 `depth`）。删除主对话时**必须级联**：
 
+DSH 0.4 只允许把子智能体连同创建它的主对话一起删除。`Runtime.scan` / `Runtime.executeDelete` 和 `purgeSession` 必须在扫描、保留或改定时任务之前，用 `subagentParentBlocker` 拒绝仍有存活父会话的单独子对话删除（错误码 `subagent-delete-parent-first`），并引导用户删除/回滚主对话；父对话已不存在的孤立子对话才可直接清理。UI hint 与 README 必须同步说明该限制。
+
 `POST /delete/execute`：
 
-1. `buildDeletionPlan(ctx, store, sessionId)`：plan 增加 `session.origin/session.parentSession`、`cascade: {count, children: [{id,title,createdAt,parentSession,depth}]}`；共享文件/共享附件的探测要把**本对话树**（主对话 + 全部后代）排除在外，否则同一棵对话树内部共享的文件会被永远判成“别的对话在用”。扫描子会话本身时用 `options.treeIds` 传入整棵树。
-2. `purgeSession` 删主对话（记录、文件、附件、定时任务），主对话的 `session-log` meta 带上 `cascadeChildren` 留痕。
-3. `purgeDescendants(ctx, store, jobs, rootSessionId, {rootTitle, timeWindowScan})`：对每个后代重新列会话、按 `createdAt` 倒序逐个 `buildDeletionPlan(child, {treeIds, cascadeChildren:false})` + `purgeSession`，`files` 用该子会话的 `files.created`，`attachments/schedules` 打开；每个 `trashAdd` 用 `ownershipFor(child)` 的 owner 覆盖，所以子会话的目录/缓存/附件/文件在回收站里都是「子对话《…》 · 属于《主对话》」。单个子会话失败只记 errors，不中断其他子会话。
+1. `buildDeletionPlan(ctx, store, sessionId)`：plan 增加 `session.origin/session.parentSession`、`cascade: {count, children: [{id,title,createdAt,parentSession,depth}]}`；共享文件/共享附件的探测要把**整棵官方删除集**（主对话 + subagent/side 后代）排除在外，否则同一棵对话树内部共享的文件会被永远判成“别的对话在用”。扫描子会话本身时用 `options.treeIds` 传入整棵树。
+2. `purgeSession` 先保留整棵删除集的记录副本，再调用一次 `workspaceRegistry.deleteSession(rootId)`；DSH 负责 `workspace/session-stop`、释放句柄/写锁并删除主对话与全部 subagent/side 后代。成功后插件才移动文件/附件、清投影缓存并在成功之后清理定时任务；主对话的 `session-log` meta 带上 `cascadeChildren` 留痕。
+3. 子会话的回收站条目用 `ownershipFor(child)` 覆盖 owner，所以目录/缓存/附件/文件都显示「子对话《…》 · 属于《主对话…》」。旧测试辅助 `purgeDescendants` 仍可逐个处理，但生产路径不再单独删子会话。
 4. 审计：`store.recordCascade({reason:'delete', rootSessionId, rootTitle, children, removed, errors})` 写 `index.cascadeLog`，同时 `plugin.log` 写一行 `cascade delete <rootId>: children=N ...`。
 5. 返回 `{...purgeResult, cascade:{count,removed,errors,children}}`；UI 在确认框写「将同时删除 N 个子对话」、结果框写「一并删除了 N 个子对话」。
 
-删除工作区时逐个会话处理，子会话本来也在列表里；工作区菜单「撤销新对话」走 `undoSession`，级联由第 7.2 节负责。不要让同一个会话被删两次（父对话先级联、后面循环又轮到它）：`undoSession` 返回的 `cascade.children` 要加进 handled 集合跳过。
+删除工作区时只处理每个成员树的顶层会话，由官方 `deleteSession` 级联后代；工作区菜单「撤销新对话」走 `undoSession`，级联由第 7.2 节负责。不要让同一个会话被删两次（父对话先级联、后面循环又轮到它）：`undoSession` 返回的 `cascade.children` 要加进 handled 集合跳过。
+
+工作区删除必须先全量预检每个成员树（运行中的 Agent、扫描/快照记录），任一成员在运行或预检失败就在 `registry.delete`/`removeFolder` 之前中止；任一成员随后删除失败也必须保留工作区注册、文件夹和快照并返回 `{ok:false, aborted:true, errors}`。文件/文件夹的可移动性用 `workspaceDirectorySafety` 计算，本工作区成员的全部 subagent/side 后代要计入内部集合，不能标记为共享；只有工作区外的会话或其它工作区的根才使目录非独占。工作区目标和工作区成员会话目标的定时任务在所有成员删除成功后统一清理；清理失败同样在移除工作区前中止。
 
 ## 9. 对话回收站
 
@@ -616,7 +626,7 @@ function hasSessionContent(events) {
 
 ### 13.4 定时任务 limit
 
-`schedule.list({active:false, limit:500})`，最大 500。
+`schedule.list({limit:500, offset})`：不要传 `active:false` 来“取全部”，它只返回 paused/ended。0.4 返回 `{items, shown, total, limit, offset}`；插件用 `lib/schedule.js` 翻页汇总全状态任务。
 
 ### 13.5 还原 worker
 

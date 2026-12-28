@@ -18,7 +18,9 @@ import { buildDeletionPlan } from './lib/scan.js'
 import { purgeSession, removeEmptyDraft, undoSession } from './lib/purge.js'
 import {
   deletionSetOf, descendantsOf, listSessions, readEvents, readTitle,
+  subagentParentBlocker, subagentStandaloneDeleteError,
 } from './lib/sessions.js'
+import { listScheduleTasks, scheduleTargetsSession, scheduleTargetsWorkspace } from './lib/schedule.js'
 import {
   createBackup, deleteBackup, inspectBackupRestore, listBackups, startRestore, takeRestoreResult,
 } from './lib/backup.js'
@@ -40,6 +42,8 @@ const HEADER = 'x-dsh-conversation-snapshot'
 const MAX_BODY_BYTES = 256 * 1024
 const TITLE_TTL_MS = 30_000
 const SNAPSHOT_WAIT_MS = 120_000
+/** Bounded wait for the workspace attach DSH performs after `session/created`. */
+const WORKSPACE_ATTACH_WAIT_MS = 5000
 
 function sendJson(res, status, value) {
   if (res.headersSent) {
@@ -168,6 +172,7 @@ class Runtime {
     this.store = new Store(ctx)
     this.jobs = new Jobs()
     this.pendingSnapshots = new Map()
+    this.snapshotWaitStop = new Set()
     this.titleCache = new Map()
     this.timer = null
     this.draftTimer = null
@@ -258,6 +263,17 @@ class Runtime {
     on('tools/pre-execute', async (exec, next) => {
       try {
         const sid = exec?.agent?.id ?? exec?.agent?.session?.header?.id
+        const session = exec?.agent?.session
+        if (typeof sid === 'string' && session !== undefined
+          && this.store.index.sessions[sid]?.snapshotId === undefined) {
+          if (this.pendingSnapshots.has(sid)) {
+            // Let a snapshot that is still waiting for workspace attach finish
+            // with what is known now; the tool is about to touch the workspace.
+            this.snapshotWaitStop.add(sid)
+          } else if (this.eligible(session)) {
+            this.ensureSnapshot(session, 'before-tool', { waitForWorkspace: true })
+          }
+        }
         const pending = sid === undefined ? undefined : this.pendingSnapshots.get(sid)
         if (pending !== undefined) await Promise.race([pending, new Promise(resolve => setTimeout(resolve, SNAPSHOT_WAIT_MS))])
       } catch {
@@ -288,7 +304,7 @@ class Runtime {
       const rooted = this.watcher?.ensureSessionRoots?.(session)
       if (rooted !== undefined && typeof rooted.catch === 'function') void rooted.catch(() => {})
       if (!this.eligible(session)) return
-      this.ensureSnapshot(session, 'conversation-start')
+      this.ensureSnapshot(session, 'conversation-start', { waitForWorkspace: true })
     } catch (error) {
       void this.store.log(`session/created: ${errorMessage(error)}`)
     }
@@ -304,21 +320,28 @@ class Runtime {
         void this.store.save()
       }
       if (event?.type === 'user/message' && this.eligible(session)) {
-        this.ensureSnapshot(session, 'first-user-message')
+        const hadPending = this.pendingSnapshots.has(id)
+        if (hadPending) this.snapshotWaitStop.add(id)
+        this.ensureSnapshot(session, 'first-user-message', { waitForWorkspace: !hadPending })
       }
     } catch {
       /* ignore */
     }
   }
 
-  ensureSnapshot(session, reason) {
+  ensureSnapshot(session, reason, options = {}) {
     const id = session?.header?.id
     if (typeof id !== 'string' || id === '') return null
     const existing = this.store.index.sessions[id]
     if (existing !== undefined && existing.snapshotId !== undefined) return this.pendingSnapshots.get(id) ?? null
     if (this.pendingSnapshots.has(id)) return this.pendingSnapshots.get(id)
     const promise = (this.openPromise ?? Promise.resolve())
-      .then(() => captureSnapshot(this.ctx, this.store, this.jobs, session, { reason }))
+      .then(() => captureSnapshot(this.ctx, this.store, this.jobs, session, {
+        reason,
+        waitForWorkspace: options.waitForWorkspace === true,
+        waitForWorkspaceMs: WORKSPACE_ATTACH_WAIT_MS,
+        shouldStopWaiting: () => this.snapshotWaitStop.has(id),
+      }))
       .then((record) => {
         if (record !== null && this.watcher !== null) {
           const roots = Array.isArray(record.roots) && record.roots.length > 0
@@ -333,7 +356,10 @@ class Runtime {
         return record
       })
       .catch(() => null)
-      .finally(() => { this.pendingSnapshots.delete(id) })
+      .finally(() => {
+        this.pendingSnapshots.delete(id)
+        this.snapshotWaitStop.delete(id)
+      })
     this.pendingSnapshots.set(id, promise)
     return promise
   }
@@ -455,7 +481,7 @@ class Runtime {
     }
     return {
       ok: true,
-      version: '2.0.0',
+      version: '2.0.1',
       settings,
       sessions,
       workspaces: workspaceState,
@@ -574,7 +600,32 @@ class Runtime {
     }
   }
 
+  /**
+   * DSH 0.4 deletes a subagent only together with the Session that created it.
+   * Refuse a standalone request before scanning, retaining, or deleting
+   * anything, and point the user at the main conversation instead.
+   */
+  async assertStandaloneSubagentAllowed(sessionId) {
+    let sessions = []
+    try {
+      sessions = await listSessions(this.ctx)
+    } catch {
+      sessions = []
+    }
+    const blocker = subagentParentBlocker(sessions, sessionId)
+    if (blocker === null) return
+    if (blocker.parentTitle === '') {
+      try {
+        blocker.parentTitle = await readTitle(this.ctx, blocker.parentSession)
+      } catch {
+        blocker.parentTitle = ''
+      }
+    }
+    throw subagentStandaloneDeleteError(blocker)
+  }
+
   async scan(sessionId) {
+    await this.assertStandaloneSubagentAllowed(sessionId)
     const job = this.jobs.create('scan', ['records', 'events', 'files', 'attachments'], { sessionId })
     try {
       this.jobs.begin(job, 'records')
@@ -604,6 +655,7 @@ class Runtime {
   async executeDelete(body) {
     const sessionId = String(body?.sessionId ?? '')
     if (sessionId === '') throw new Error('缺少会话 id')
+    await this.assertStandaloneSubagentAllowed(sessionId)
     if (this.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
     const operationId = typeof body?.operationId === 'string' ? body.operationId.trim().slice(0, 80) : ''
     // One outer job spans planning, the main conversation, every descendant
@@ -669,6 +721,45 @@ class Runtime {
     }
   }
 
+  /**
+   * Remove tasks that target this workspace or any Session in its deletion
+   * trees. DSH's own session-stop handler removes active tasks for concrete
+   * Sessions; this also catches workspace-target `new`/`new_once` tasks and
+   * paused/ended leftovers. Returns false when any removal failed.
+   */
+  async removeSchedulesForWorkspace(workspaceId, sessionIds, report) {
+    let schedule
+    try {
+      schedule = this.ctx.get('schedule')
+    } catch {
+      schedule = undefined
+    }
+    if (schedule === undefined || typeof schedule.list !== 'function' || typeof schedule.edit !== 'function') return true
+    let tasks = []
+    try {
+      tasks = await listScheduleTasks(this.ctx)
+    } catch (error) {
+      report.errors.push({ id: 'schedule', message: `读取定时任务失败：${errorMessage(error)}` })
+      return false
+    }
+    let ok = true
+    for (const task of tasks) {
+      if (!scheduleTargetsWorkspace(task, workspaceId) && !scheduleTargetsSession(task, sessionIds)) continue
+      const id = String(task?.id ?? '')
+      if (id === '') continue
+      try {
+        const result = await schedule.edit({ id, action: 'delete' })
+        if (result?.code !== 'schedule_not_found') {
+          report.schedulesRemoved.push({ id, title: String(task.title ?? '') })
+        }
+      } catch (error) {
+        report.errors.push({ id: 'schedule', scheduleId: id, message: `删除定时任务 ${id} 失败：${errorMessage(error)}` })
+        ok = false
+      }
+    }
+    return ok
+  }
+
   async deleteWorkspace(body) {
     const workspaceId = String(body?.workspaceId ?? '')
     if (workspaceId === '') throw new Error('缺少工作区 id')
@@ -723,17 +814,75 @@ class Runtime {
       folderMovedPaths: [],
       folderSkipped: [],
       official: false,
+      aborted: false,
+      schedulesRemoved: [],
     }
     if (body?.rollbackFirst === true && anySharedRoot) {
       report.warnings.push('工作区目录与其他工作区/会话共享，已跳过「先回滚」以避免动到共享目录里的文件')
     }
     const handled = new Set()
+    const internalIds = new Set(memberIds)
     try {
       this.jobs.begin(job, 'sessions', topLevel.length)
+      const preflightPlans = new Map()
+      const isSessionRunning = (id) => {
+        try {
+          return this.ctx.get('agents')?.get?.(id)?.status === 'running'
+        } catch {
+          return false
+        }
+      }
+
+      // Preflight every member tree before mutating anything. A running
+      // Session (or a tree that cannot even be scanned) aborts the whole
+      // workspace deletion while the workspace and every folder still exist.
+      for (const session of topLevel) {
+        const tree = deletionSetOf(allSessions, session.id)
+        for (const id of tree) internalIds.add(id)
+        const runningId = tree.find(id => isSessionRunning(id))
+        if (runningId !== undefined) {
+          report.errors.push({
+            id: session.id,
+            message: `预检失败：对话 ${runningId === session.id ? session.id : `${session.id}（子对话 ${runningId}）`} 仍在运行，未删除工作区或文件夹`,
+          })
+          continue
+        }
+        try {
+          const treeIds = new Set(tree)
+          const plan = await buildDeletionPlan(this.ctx, this.store, session.id, { timeWindowScan: false, treeIds })
+          const childPlans = []
+          for (const child of descendantsOf(allSessions, session.id)) {
+            try {
+              childPlans.push(await buildDeletionPlan(this.ctx, this.store, child.id, {
+                timeWindowScan: false, treeIds, cascadeChildren: false,
+              }))
+            } catch (error) {
+              report.errors.push({ id: child.id, message: `预检子对话失败：${errorMessage(error)}` })
+            }
+          }
+          if (canRollback) {
+            const snapshot = this.store.index.sessions[session.id]?.snapshotId
+            if (typeof snapshot === 'string' && this.store.getSnapshot(snapshot) === null) {
+              report.errors.push({ id: session.id, message: `预检失败：找不到快照 ${snapshot}，未删除工作区` })
+            }
+          }
+          preflightPlans.set(session.id, { plan, childPlans, tree })
+        } catch (error) {
+          report.errors.push({ id: session.id, message: `预检失败：${errorMessage(error)}` })
+        }
+      }
+      if (report.errors.length > 0) {
+        report.aborted = true
+        report.ok = false
+        report.residue = { clean: false, items: [{ kind: 'workspace-registration', path: workspace.mainPath ?? '' }] }
+        this.jobs.finish(job, report)
+        return report
+      }
+
       for (const session of topLevel) {
         if (handled.has(session.id)) continue
-        const tree = deletionSetOf(allSessions, session.id)
-        const subagentChildren = descendantsOf(allSessions, session.id)
+        const preflight = preflightPlans.get(session.id)
+        const tree = preflight?.tree ?? deletionSetOf(allSessions, session.id)
         try {
           const snapshot = this.store.index.sessions[session.id]?.snapshotId
           if (canRollback && typeof snapshot === 'string') {
@@ -746,17 +895,8 @@ class Runtime {
             }
           } else {
             const treeIds = new Set(tree)
-            const plan = await buildDeletionPlan(this.ctx, this.store, session.id, { timeWindowScan: false, treeIds })
-            const childPlans = []
-            for (const child of subagentChildren) {
-              try {
-                childPlans.push(await buildDeletionPlan(this.ctx, this.store, child.id, {
-                  timeWindowScan: false, treeIds, cascadeChildren: false,
-                }))
-              } catch (error) {
-                report.errors.push({ id: child.id, message: errorMessage(error) })
-              }
-            }
+            const plan = preflight?.plan ?? await buildDeletionPlan(this.ctx, this.store, session.id, { timeWindowScan: false, treeIds })
+            const childPlans = preflight?.childPlans ?? []
             const result = await this.withLedgerPaused(async (touched) => {
               const purged = await purgeSession(this.ctx, this.store, this.jobs, plan, {
                 files: plan.files.created.map(row => row.path),
@@ -791,13 +931,30 @@ class Runtime {
           for (const id of tree) handled.add(id)
         } catch (error) {
           report.errors.push({ id: session.id, message: errorMessage(error) })
-          for (const id of tree) handled.add(id)
+          report.sessions.push({ id: session.id, ok: false, errors: 1 })
+          report.aborted = true
+          this.jobs.bump(job, 0, session.cwd ?? '')
+          break
         }
         this.jobs.bump(job, 0, session.cwd ?? '')
+      }
+      if (report.errors.length > 0) {
+        report.aborted = true
+        report.ok = false
+        report.residue = { clean: false, items: [{ kind: 'workspace-registration', path: workspace.mainPath ?? '' }] }
+        this.jobs.finish(job, report)
+        return report
       }
 
       this.jobs.begin(job, 'workspace')
       if (registry === undefined || typeof registry.delete !== 'function') throw new Error('DSH 工作区注册表不支持删除工作区')
+      if (!await this.removeSchedulesForWorkspace(workspaceId, internalIds, report)) {
+        report.aborted = true
+        report.ok = false
+        report.residue = { clean: false, items: [{ kind: 'workspace-registration', path: workspace.mainPath ?? '' }] }
+        this.jobs.finish(job, report)
+        return report
+      }
       await registry.delete(workspaceId)
 
       // Folder-to-trash: explicit opt-in and exclusive directories only. A

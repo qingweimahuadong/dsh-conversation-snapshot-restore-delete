@@ -101,7 +101,7 @@ window.__ModuleLoader__.load({
       settingsAiRepair: '失败项允许让 AI 尝试修复', settingsHideTitles: '隐藏对话标题（只显示会话 id）',
       settingsTimeWindow: '扫描对话期间新建但无工具记录的文件', save: '保存设置', saved: '已保存',
       menuUndo: '撤销新对话', menuDeleteWorkspace: '彻底删除工作区…',
-      riskTitle: '彻底删除工作区', riskBody: '将按工作区成员逐一停止并删除本工作区所有对话（含已归档；按 workspaceId 的 sessionIds 枚举，不按目录猜），删除它们的文件与记录，并移除工作区。文件会先进回收站，但这是破坏性操作。共享目录里的文件不会动。',
+      riskTitle: '彻底删除工作区', riskBody: '将按工作区成员逐一停止并删除本工作区所有对话（含已归档；按 workspaceId 的 sessionIds 枚举，不按目录猜），删除它们的文件与记录，并移除工作区。文件会先进回收站，但这是破坏性操作。共享目录里的文件不会动。若预检发现有对话在运行，或任一对话删除失败，会保留工作区与文件夹并中止。',
       riskDisclaimer: '免责声明：因误删造成的损失由操作者承担。建议先创建一次备份。',
       riskAck: '我已阅读并理解，愿意承担风险', optFolder: '同时把工作区文件夹移入回收站',
       optSnapshots: '删除相关快照', optRollback: '先回滚有快照的对话再删除',
@@ -111,6 +111,7 @@ window.__ModuleLoader__.load({
       backupDone: '备份完成', restoredFromBackup: '已从备份还原', failed: '操作失败：{reason}',
       progress: '{phase}（{done}/{total}）', current: '当前：{path}',
       deletingWorkspace: '正在删除工作区…', repairing: '正在让 AI 尝试修复…',
+      workspaceAbortedHint: '工作区与文件夹未被移除；请先处理上述错误后重试。',
       notice: '提示', readOnlyHint: '这里只显示路径、大小和时间，不读取对话内容。',
       menuDeleteSession: '删除对话…', deleteDialogDesc: '先扫描这个对话创建的东西，确认后再删。文件会先进回收站。',
       deleteDialogWarn: '对话会被停止并从列表移除，它的记录、附件和定时任务会一起清理。',
@@ -119,7 +120,7 @@ window.__ModuleLoader__.load({
       childOf: '属于《{title}》',
       orphanChildren: '孤立子对话（原父对话已不在列表）',
       orphanChildHint: '原父对话已不在列表',
-      childSessionHint: '这是子智能体对话，跟随主对话「{title}」；删除主对话或回滚主对话时会一起消失。',
+      childSessionHint: '这是子智能体对话，跟随主对话「{title}」；主对话仍存在时不能单独删除，请删除或回滚主对话（会连同它一起删除）。',
       childSessionOrphanHint: '这是子智能体对话，但它的原主对话已不在列表里。',
       cascadeChildrenSection: '跟随本对话的子对话',
       cascadeWillDelete: '将同时删除 {count} 个子对话：{titles}',
@@ -340,7 +341,7 @@ window.__ModuleLoader__.load({
       settingsAiRepair: 'Allow AI to repair failed items', settingsHideTitles: 'Hide conversation titles',
       settingsTimeWindow: 'Scan files created during the conversation without a tool record', save: 'Save settings', saved: 'Saved',
       menuUndo: 'Undo new conversation', menuDeleteWorkspace: 'Delete workspace completely…',
-      riskTitle: 'Delete workspace completely', riskBody: 'Every conversation accounted by this workspace (including archived ones; enumerated by the workspace\'s sessionIds, never guessed from directories) is stopped and deleted together with its files and records, then the workspace is removed. Files move to trash first, but this is destructive. Files in shared directories are never touched.',
+      riskTitle: 'Delete workspace completely', riskBody: 'Every conversation accounted by this workspace (including archived ones; enumerated by the workspace\'s sessionIds, never guessed from directories) is stopped and deleted together with its files and records, then the workspace is removed. Files move to trash first, but this is destructive. Files in shared directories are never touched. If a conversation is running or any deletion fails, the workspace and folders are preserved and the operation aborts.',
       riskDisclaimer: 'Disclaimer: losses caused by an accidental deletion are the operator\'s responsibility. Creating a backup first is recommended.',
       riskAck: 'I have read and understood, and accept the risk', optFolder: 'Also move the workspace folder to trash',
       optSnapshots: 'Delete related snapshots', optRollback: 'Restore conversations that have snapshots first',
@@ -350,6 +351,7 @@ window.__ModuleLoader__.load({
       backupDone: 'Backup complete', restoredFromBackup: 'Restored from backup', failed: 'Failed: {reason}',
       progress: '{phase} ({done}/{total})', current: 'Current: {path}',
       deletingWorkspace: 'Deleting workspace…', repairing: 'Asking AI to repair…',
+      workspaceAbortedHint: 'The workspace and folders were not removed; resolve the errors above and retry.',
       notice: 'Notice', readOnlyHint: 'Only paths, sizes and times are shown; conversation content is never read.',
       menuDeleteSession: 'Delete conversation…', deleteDialogDesc: 'Scan what this conversation created, confirm, then delete. Files move to trash first.',
       deleteDialogWarn: 'The conversation is stopped and removed from the list; its records, attachments and scheduled tasks are cleaned up too.',
@@ -358,7 +360,7 @@ window.__ModuleLoader__.load({
       childOf: 'belongs to "{title}"',
       orphanChildren: 'Orphan sub-conversations (parent is gone)',
       orphanChildHint: 'parent is gone',
-      childSessionHint: 'This is a subagent conversation that follows "{title}"; it disappears when the main conversation is deleted or rolled back.',
+      childSessionHint: 'This is a subagent conversation that follows "{title}"; while the main conversation still exists it cannot be deleted on its own. Delete or roll back the main conversation, which removes it too.',
       childSessionOrphanHint: 'This is a subagent conversation, but its main conversation is no longer listed.',
       cascadeChildrenSection: 'Sub-conversations following this one',
       cascadeWillDelete: 'This also deletes {count} sub-conversations: {titles}',
@@ -1658,6 +1660,8 @@ window.__ModuleLoader__.load({
             lines.push(format(T.linesSharedFilesKept, { count: report.skippedShared.length }))
           }
           for (const warning of report.warnings ?? []) lines.push(String(warning))
+          for (const error of report.errors ?? []) lines.push(String(error?.message ?? error))
+          if (report.aborted === true) lines.push(T.workspaceAbortedHint)
           showResultDialog(
             failed === 0 ? 'success' : 'error',
             failed === 0 ? T.okWorkspaceDeleted : T.failedTitle,
