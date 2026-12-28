@@ -75,8 +75,18 @@ const ctx = {
   emit() {},
 }
 
-apply(ctx)
-await new Promise(resolve => setTimeout(resolve, 200))
+test.before(async () => {
+  // Other test files loaded in the same process may have pointed DSH_HOME at
+  // their own temp dirs; pin it back before the runtime opens its store.
+  process.env.DSH_HOME = home
+  apply(ctx)
+  await new Promise(resolve => setTimeout(resolve, 200))
+})
+test.beforeEach(() => {
+  // Test files share one process under --test-isolation=none; pin the home
+  // before every case so another file's temporary home cannot leak in.
+  process.env.DSH_HOME = home
+})
 
 function request(method, path, body, headers = {}) {
   const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])

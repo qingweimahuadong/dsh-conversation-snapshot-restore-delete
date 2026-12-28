@@ -15,15 +15,22 @@ import { Jobs, CancelledError } from './lib/jobs.js'
 import { captureSnapshot, previewRestore, restoreSnapshot, latestUndoableSnapshot } from './lib/snapshot.js'
 import { WorkspaceWatchers } from './lib/watch.js'
 import { buildDeletionPlan } from './lib/scan.js'
+import { purgeSession, removeEmptyDraft, undoSession } from './lib/purge.js'
 import {
-  purgeDescendants, purgeSession, removeEmptyDraft, undoSession,
-} from './lib/purge.js'
-import { listSessions, readTitle, readEvents } from './lib/sessions.js'
-import { createBackup, deleteBackup, listBackups, startRestore, takeRestoreResult } from './lib/backup.js'
+  deletionSetOf, descendantsOf, listSessions, readEvents, readTitle,
+} from './lib/sessions.js'
+import {
+  createBackup, deleteBackup, inspectBackupRestore, listBackups, startRestore, takeRestoreResult,
+} from './lib/backup.js'
 import { suggestSelections, repairItem } from './lib/ai.js'
 import {
-  dshHome, dataDir, errorMessage, normalizePath, protectedRoots, readJson, samePath, toNumber, writeJsonAtomic,
+  dshHome, dataDir, errorMessage, isFilesystemRoot, isInsideOrSame, isPluginPath, isProtectedPath,
+  lstatSafe, normalizePath, pathsOverlap, protectedRoots, readJson, samePath, toNumber, writeJsonAtomic,
 } from './lib/util.js'
+import {
+  listWorkspaces, recordedEnvironmentId, sessionRoots,
+  workspaceDirectorySafety, workspaceForSession, workspaceMembership,
+} from './lib/workspace.js'
 
 export const name = 'dsh-conversation-snapshot-restore-delete'
 export const inject = ['webServer']
@@ -110,6 +117,10 @@ function restoreCounts(report) {
     linesFailed: totals.linesFailed ?? report.lines?.failed?.length ?? 0,
     mismatched: totals.mismatched ?? report.mismatched?.length ?? 0,
     errors: totals.errors ?? report.errors?.length ?? 0,
+    unbaselinedKept: totals.unbaselinedKept ?? 0,
+    roots: totals.roots ?? report.roots?.length ?? 0,
+    unavailableRoots: totals.unavailableRoots ?? 0,
+    unbaselinedRoots: totals.unbaselinedRoots ?? 0,
   }
 }
 
@@ -130,6 +141,10 @@ function restorePayload(report) {
     shared: report.shared,
     unowned: report.unowned,
     lines: report.lines,
+    roots: report.roots,
+    unavailableRoots: report.unavailableRoots,
+    unbaselinedRoots: report.unbaselinedRoots,
+    unbaselinedKept: report.unbaselinedKept,
   }
 }
 
@@ -169,6 +184,13 @@ class Runtime {
     this.started = true
     this.openPromise = this.store.open()
     await this.openPromise
+    try {
+      // The workspace registry may finish initializing after the store opens;
+      // retry the legacy-bucket migration once it is readable.
+      await this.store.migrateLegacyBuckets()
+    } catch {
+      /* legacy buckets stay readable and restorable by id */
+    }
     try {
       this.lastRestore = await takeRestoreResult()
       if (this.lastRestore !== null) {
@@ -261,6 +283,10 @@ class Runtime {
 
   onSessionCreated(session) {
     try {
+      // Watch the Session's real writable roots even when a snapshot is not
+      // eligible (e.g. a worktree cwd outside the workspace main directory).
+      const rooted = this.watcher?.ensureSessionRoots?.(session)
+      if (rooted !== undefined && typeof rooted.catch === 'function') void rooted.catch(() => {})
       if (!this.eligible(session)) return
       this.ensureSnapshot(session, 'conversation-start')
     } catch (error) {
@@ -294,8 +320,15 @@ class Runtime {
     const promise = (this.openPromise ?? Promise.resolve())
       .then(() => captureSnapshot(this.ctx, this.store, this.jobs, session, { reason }))
       .then((record) => {
-        if (record !== null && this.watcher !== null && typeof record.workspacePath === 'string') {
-          void this.watcher.ensureWorkspace(record.workspacePath).catch(() => {})
+        if (record !== null && this.watcher !== null) {
+          const roots = Array.isArray(record.roots) && record.roots.length > 0
+            ? record.roots.map(row => row.path ?? row)
+            : [record.workspacePath]
+          for (const root of roots) {
+            if (typeof root === 'string' && root !== '') {
+              void this.watcher.ensureWorkspace(root).catch(() => {})
+            }
+          }
         }
         return record
       })
@@ -318,29 +351,34 @@ class Runtime {
     return title
   }
 
-  async sessionsForUi() {
-    const sessions = await listSessions(this.ctx)
+  async sessionsForUi(sessionRows) {
+    const sessions = Array.isArray(sessionRows) ? sessionRows : await listSessions(this.ctx)
     const registry = this.ctx.get('workspaceRegistry')
     const archived = Array.isArray(registry?.archivedSessionIds) ? registry.archivedSessionIds : []
     const pinned = Array.isArray(registry?.pinnedSessionIds) ? registry.pinnedSessionIds : []
-    const workspacePaths = new Map()
-    try {
-      for (const workspace of registry?.list?.() ?? []) {
-        if (!Array.isArray(workspace?.sessionIds)) continue
-        for (const id of workspace.sessionIds) workspacePaths.set(id, workspace.path ?? '')
-      }
-    } catch {
-      /* membership is a hint */
-    }
+    // Real membership: workspace accounts (sessionIds) plus resolveBySession.
+    const membership = await workspaceMembership(this.ctx)
     const rows = []
     for (const session of sessions.slice(0, 2000)) {
+      let workspace = membership.get(session.id)
+      if (workspace === undefined) {
+        try {
+          workspace = (await workspaceForSession(this.ctx, session.id)) ?? undefined
+        } catch {
+          workspace = undefined
+        }
+      }
       const snapshot = this.store.index.sessions[session.id]
       const title = this.store.settings.hideTitles ? '' : await this.titleFor(session.id)
       rows.push({
         id: session.id,
         title: title === '' ? session.id : title,
         cwd: session.cwd,
-        workspacePath: workspacePaths.get(session.id) ?? '',
+        workspaceId: workspace?.id ?? '',
+        workspaceTitle: workspace?.title ?? '',
+        workspacePath: workspace?.mainPath ?? '',
+        workspaceRoots: workspace?.roots ?? [],
+        environmentId: workspace?.environmentId ?? null,
         createdAt: session.createdAt,
         sizeBytes: session.sizeBytes,
         origin: session.origin ?? null,
@@ -363,7 +401,11 @@ class Runtime {
       sessionId: row.sessionId,
       title: typeof row.title === 'string' ? row.title : '',
       reason: typeof row.reason === 'string' ? row.reason : '',
+      workspaceId: row.workspaceId ?? null,
+      workspaceTitle: row.workspaceTitle ?? '',
       workspacePath: row.workspacePath,
+      roots: Array.isArray(row.roots) ? row.roots : [],
+      environmentId: row.environmentId ?? null,
       createdAt: row.createdAt,
       status: row.status,
       files: row.files,
@@ -378,7 +420,27 @@ class Runtime {
 
   async state() {
     const settings = settingsForClient(this.store.settings)
-    const sessions = await this.sessionsForUi()
+    const sessionRows = await listSessions(this.ctx).catch(() => [])
+    const sessions = await this.sessionsForUi(sessionRows)
+    const workspaces = await listWorkspaces(this.ctx)
+    const workspaceState = []
+    for (const workspace of workspaces) {
+      let safety = { roots: workspace.roots.map(path => ({ path, exclusive: true, sharedWith: [] })), protectedDirs: [] }
+      try {
+        safety = await workspaceDirectorySafety(this.ctx, workspace, { workspaces, sessions: sessionRows })
+      } catch {
+        /* UI safety hints are advisory; the delete route recomputes them */
+      }
+      workspaceState.push({
+        id: workspace.id,
+        title: workspace.title,
+        environmentId: workspace.environmentId,
+        mainPath: workspace.mainPath,
+        roots: safety.roots,
+        sessionCount: workspace.sessionIds.length,
+        legacy: workspace.legacy === true,
+      })
+    }
     let ledger = null
     try {
       ledger = this.store.changes?.stats?.() ?? null
@@ -393,9 +455,10 @@ class Runtime {
     }
     return {
       ok: true,
-      version: '0.1.0',
+      version: '2.0.0',
       settings,
       sessions,
+      workspaces: workspaceState,
       snapshots: this.snapshotsForUi(),
       trash: await this.store.trashList(),
       cascadeLog: Array.isArray(this.store.index.cascadeLog)
@@ -429,9 +492,44 @@ class Runtime {
   }
 
   /** Undo the newest conversation of a workspace (context-menu action). */
-  async undoWorkspace(workspacePath, options = {}) {
-    const workspace = typeof workspacePath === 'string' ? workspacePath : ''
-    const snapshot = latestUndoableSnapshot(this.store, workspace)
+  async undoWorkspace(ref, options = {}) {
+    const workspaceId = typeof ref === 'string' ? '' : String(ref?.workspaceId ?? '')
+    const workspacePath = typeof ref === 'string' ? ref : String(ref?.workspacePath ?? '')
+    const workspaces = await listWorkspaces(this.ctx)
+    let workspace = workspaceId === '' ? null : workspaces.find(item => item.id === workspaceId) ?? null
+    if (workspace === null && workspacePath !== '') {
+      const matches = workspaces.filter(item => item.roots.some(root => samePath(root, workspacePath))
+        || samePath(item.mainPath, workspacePath))
+      if (matches.length > 1) throw new Error('多个工作区共用这个目录，请从工作区菜单重试')
+      if (matches.length === 1) workspace = matches[0]
+    }
+    try {
+      await this.store.migrateLegacyBuckets()
+    } catch {
+      /* legacy buckets remain usable */
+    }
+    let snapshot = null
+    if (workspace !== null) {
+      snapshot = latestUndoableSnapshot(this.store, workspace.id, workspace.mainPath)
+      if (snapshot === null) {
+        // Legacy path buckets stay usable only when no other workspace
+        // overlaps this workspace's roots (otherwise ownership is ambiguous).
+        const overlapsOther = workspaces.some(other => other.id !== workspace.id
+          && other.roots.some(root => workspace.roots.some(mine => pathsOverlap(root, mine))))
+        if (!overlapsOther) {
+          const legacyRows = this.store.allSnapshots().filter(item => item.workspaceId == null
+            && (item.undoneAt === undefined || item.undoneAt === null)
+            && (workspace.sessionIds.includes(item.sessionId)
+              || workspace.roots.some(root => typeof item.workspacePath === 'string' && samePath(root, item.workspacePath))))
+          if (legacyRows.length > 0) {
+            snapshot = legacyRows.sort((a, b) => b.createdAt - a.createdAt)[0]
+          }
+        }
+      }
+    } else if (workspaceId === '' && workspacePath !== '') {
+      // Legacy route without a workspace id: keep the path-bucket behaviour.
+      snapshot = latestUndoableSnapshot(this.store, workspacePath)
+    }
     if (snapshot === null) throw new Error('没有可撤销的新对话')
     if (this.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
     const session = this.store.index.sessions[snapshot.sessionId]
@@ -527,12 +625,16 @@ class Runtime {
       ])
       const requested = Array.isArray(body?.files) ? body.files.filter(path => allowed.has(path)) : []
       const hasSnapshot = this.store.index.sessions[sessionId]?.snapshotId !== undefined
+      // One official deletion unit: the root plus its subagent/side
+      // descendants. purgeSession builds child plans before removing records,
+      // retains recoverable copies, then calls workspaceRegistry.deleteSession.
       this.jobs.begin(operation, 'main', 1)
       const result = await this.withLedgerPaused(async (touched) => {
         const purged = await purgeSession(this.ctx, this.store, this.jobs, plan, {
           files: requested,
           attachments: body?.attachments !== false,
           schedules: body?.schedules !== false,
+          timeWindowScan: this.store.settings.timeWindowScan,
         })
         for (const row of purged.removed ?? []) {
           if (typeof row?.path === 'string' && row.path !== '') touched.add(normalizePath(row.path).toLowerCase())
@@ -541,20 +643,10 @@ class Runtime {
       })
       this.jobs.bump(operation, 0, '')
 
-      // Explicit cascade: every subagent conversation opened by this one is
-      // deleted with it (records, caches, attachments, files it created).
-      const listed = Array.isArray(plan.cascade?.children) ? plan.cascade.children.length : 0
-      const expectedChildren = Math.max(1, listed, Number(plan.cascade?.count) || 0)
-      this.jobs.begin(operation, 'children', expectedChildren)
-      const cascade = await this.withLedgerPaused(() => purgeDescendants(this.ctx, this.store, this.jobs, sessionId, {
-        rootTitle: plan.session.title,
-        timeWindowScan: this.store.settings.timeWindowScan,
-        onProgress: ({ done, total }) => {
-          operation.total = Math.max(1, Number(total) || operation.total)
-          operation.done = Math.max(0, Math.min(operation.total, Number(done) || 0))
-        },
-      }))
-      if (cascade.count === 0) operation.done = operation.total
+      const cascade = result.cascade ?? { count: 0, removed: 0, errors: 0, children: [] }
+      this.jobs.begin(operation, 'children', Math.max(1, Number(cascade.count) || 0))
+      operation.done = operation.total
+      this.jobs.bump(operation, 0, '')
 
       this.jobs.begin(operation, 'finish', 1)
       if (hasSnapshot && body?.deleteSnapshot === true) {
@@ -563,7 +655,7 @@ class Runtime {
       }
       this.jobs.bump(operation, 0, '')
       if (result.counts !== undefined) result.counts.children = cascade.count
-      const errorCount = (Number(result.counts?.errors) || 0) + (Number(cascade.errors) || 0)
+      const errorCount = Number(result.counts?.errors) || 0
       this.jobs.finish(operation, {
         ok: errorCount === 0,
         removed: Number(result.counts?.removed) || 0,
@@ -583,66 +675,198 @@ class Runtime {
     if (body?.ack !== true) throw new Error('缺少风险确认')
     if (this.jobs.runningCount() > 0) throw new Error('有任务正在运行，请稍后再试')
     const registry = this.ctx.get('workspaceRegistry')
-    const workspace = typeof registry?.list === 'function'
-      ? registry.list().find(item => String(item.id) === workspaceId)
-      : undefined
-    if (workspace === undefined) throw new Error('找不到这个工作区')
-    const sessions = (await listSessions(this.ctx)).filter(session =>
-      typeof session.cwd === 'string' && samePath(session.cwd, workspace.path))
+    const workspaces = await listWorkspaces(this.ctx)
+    const workspace = workspaces.find(item => item.id === workspaceId) ?? null
+    if (workspace === null) throw new Error('找不到这个工作区')
+    const allSessions = await listSessions(this.ctx)
+    const sessionById = new Map(allSessions.map(row => [row.id, row]))
+    // Real membership: workspace.sessionIds. A path/cwd guess is used only for
+    // a legacy registry that exposes no sessionIds field at all.
+    let members
+    if (workspace.raw !== null && typeof workspace.raw === 'object' && Array.isArray(workspace.raw.sessionIds)) {
+      members = workspace.sessionIds.map(id => sessionById.get(id)).filter(row => row !== undefined)
+    } else {
+      members = allSessions.filter(session => typeof session.cwd === 'string'
+        && workspace.roots.some(root => samePath(root, session.cwd)))
+    }
+    const memberIds = new Set(members.map(row => row.id))
+    // Process only the top conversation of each tree; the official deleteSession
+    // removes its subagent/side descendants as one unit.
+    const topLevel = members.filter(row => {
+      if ((row.origin === 'subagent' || row.origin === 'side')
+        && typeof row.parentSession === 'string' && memberIds.has(row.parentSession)) return false
+      return true
+    }).sort((left, right) => {
+      const rank = (row) => (row.origin === 'subagent' ? 1 : row.origin === 'side' ? 2 : 0)
+      return rank(left) - rank(right) || left.createdAt - right.createdAt
+    })
 
+    const safety = await workspaceDirectorySafety(this.ctx, workspace, { workspaces, sessions: allSessions })
+    const protectedDirs = safety.protectedDirs
+    const anySharedRoot = safety.roots.some(row => !row.exclusive)
+    const canRollback = body?.rollbackFirst === true && !anySharedRoot
     const job = this.jobs.create('workspace-delete', ['sessions', 'workspace', 'verify'], { workspaceId })
-    const report = { sessions: [], errors: [] }
+    const report = {
+      workspaceId,
+      title: workspace.title,
+      environmentId: workspace.environmentId,
+      roots: workspace.roots,
+      sessions: [],
+      errors: [],
+      warnings: [],
+      skippedShared: [],
+      sharedRoots: safety.roots.filter(row => !row.exclusive).map(row => ({
+        path: row.path,
+        sharedWith: row.sharedWith,
+      })),
+      folderMoved: false,
+      folderMovedPaths: [],
+      folderSkipped: [],
+      official: false,
+    }
+    if (body?.rollbackFirst === true && anySharedRoot) {
+      report.warnings.push('工作区目录与其他工作区/会话共享，已跳过「先回滚」以避免动到共享目录里的文件')
+    }
     const handled = new Set()
     try {
-      this.jobs.begin(job, 'sessions', sessions.length)
-      for (const session of sessions) {
+      this.jobs.begin(job, 'sessions', topLevel.length)
+      for (const session of topLevel) {
         if (handled.has(session.id)) continue
+        const tree = deletionSetOf(allSessions, session.id)
+        const subagentChildren = descendantsOf(allSessions, session.id)
         try {
           const snapshot = this.store.index.sessions[session.id]?.snapshotId
-          if (body?.rollbackFirst === true && typeof snapshot === 'string') {
+          if (canRollback && typeof snapshot === 'string') {
             const undone = await undoSession(this.ctx, this.store, this.jobs, snapshot)
-            report.sessions.push({ id: session.id, ok: true })
+            report.sessions.push({ id: session.id, ok: true, removed: undone.cleanup?.removed?.length ?? 0 })
             for (const child of undone.cascade?.children ?? []) {
               if (typeof child?.id !== 'string' || handled.has(child.id)) continue
               handled.add(child.id)
               report.sessions.push({ id: child.id, ok: child.ok !== false, cascade: true })
             }
           } else {
-            const plan = await buildDeletionPlan(this.ctx, this.store, session.id, { timeWindowScan: false })
-            await this.withLedgerPaused(() => purgeSession(this.ctx, this.store, this.jobs, plan, {
-              files: plan.files.created.map(row => row.path),
-              attachments: true,
-              schedules: true,
-            }))
-            report.sessions.push({ id: session.id, ok: true })
+            const treeIds = new Set(tree)
+            const plan = await buildDeletionPlan(this.ctx, this.store, session.id, { timeWindowScan: false, treeIds })
+            const childPlans = []
+            for (const child of subagentChildren) {
+              try {
+                childPlans.push(await buildDeletionPlan(this.ctx, this.store, child.id, {
+                  timeWindowScan: false, treeIds, cascadeChildren: false,
+                }))
+              } catch (error) {
+                report.errors.push({ id: child.id, message: errorMessage(error) })
+              }
+            }
+            const result = await this.withLedgerPaused(async (touched) => {
+              const purged = await purgeSession(this.ctx, this.store, this.jobs, plan, {
+                files: plan.files.created.map(row => row.path),
+                attachments: true,
+                schedules: true,
+                childPlans,
+                protectedDirs,
+              })
+              for (const row of purged.removed ?? []) {
+                if (typeof row?.path === 'string' && row.path !== '') touched.add(normalizePath(row.path).toLowerCase())
+              }
+              return purged
+            })
+            report.sessions.push({
+              id: session.id,
+              ok: result.ok !== false,
+              removed: result.counts?.removed ?? 0,
+              errors: result.counts?.errors ?? 0,
+              cascade: result.cascade,
+            })
+            report.official = report.official || result.official === true
+            for (const child of result.cascade?.children ?? []) {
+              if (typeof child?.id !== 'string' || handled.has(child.id)) continue
+              handled.add(child.id)
+              report.sessions.push({
+                id: child.id, ok: child.ok !== false, cascade: true,
+                removed: child.removed ?? 0, errors: child.errors ?? 0,
+              })
+            }
+            for (const row of result.skippedShared ?? []) report.skippedShared.push(row)
           }
-          handled.add(session.id)
+          for (const id of tree) handled.add(id)
         } catch (error) {
           report.errors.push({ id: session.id, message: errorMessage(error) })
+          for (const id of tree) handled.add(id)
         }
         this.jobs.bump(job, 0, session.cwd ?? '')
       }
 
       this.jobs.begin(job, 'workspace')
-      if (typeof registry?.delete === 'function') await registry.delete(workspaceId)
-      if (body?.removeFolder === true && typeof workspace.path === 'string' && existsSync(workspace.path)) {
-        try {
-          const label = [workspace.displayTitle, workspace.title, workspace.path.split(/[\\/]/).filter(Boolean).pop()]
-            .find(value => typeof value === 'string' && value.trim() !== '')
-          await this.store.trashAdd(workspace.path, 'workspace-folder', {
-            name: `workspace-${workspaceId}`,
-            workspaceId,
-            groupKind: 'workspace',
-            workspaceTitle: String(label ?? workspace.path).trim().slice(0, 120),
+      if (registry === undefined || typeof registry.delete !== 'function') throw new Error('DSH 工作区注册表不支持删除工作区')
+      await registry.delete(workspaceId)
+
+      // Folder-to-trash: explicit opt-in and exclusive directories only. A
+      // directory that is shared with, contains, or is contained by another
+      // workspace's root (or any non-member Session's cwd) is never moved.
+      const label = workspace.title || workspace.mainPath || workspaceId
+      if (body?.removeFolder === true) {
+        const ordered = [...safety.roots].sort((left, right) => left.path.length - right.path.length)
+        const movedRoots = []
+        for (const root of ordered) {
+          if (!root.exclusive) {
+            report.folderSkipped.push({ path: root.path, reason: 'shared', sharedWith: root.sharedWith })
+            continue
+          }
+          if (movedRoots.some(parent => isInsideOrSame(parent, root.path))) {
+            report.folderSkipped.push({ path: root.path, reason: 'covered-by-parent' })
+            continue
+          }
+          if (samePath(root.path, dshHome()) || isInsideOrSame(dshHome(), root.path)
+            || isPluginPath(root.path) || isProtectedPath(root.path) || isFilesystemRoot(root.path)) {
+            report.folderSkipped.push({ path: root.path, reason: 'policy' })
+            continue
+          }
+          const info = await lstatSafe(root.path)
+          if (info === null) {
+            report.folderSkipped.push({ path: root.path, reason: 'missing' })
+            continue
+          }
+          if (info.isSymbolicLink() || !info.isDirectory()) {
+            report.folderSkipped.push({ path: root.path, reason: info.isSymbolicLink() ? 'symlink' : 'not-directory' })
+            continue
+          }
+          try {
+            await this.store.trashAdd(root.path, 'workspace-folder', {
+              name: `workspace-${workspaceId}`,
+              workspaceId,
+              groupKind: 'workspace',
+              workspaceTitle: String(label).trim().slice(0, 120),
+            })
+            report.folderMoved = true
+            report.folderMovedPaths.push(root.path)
+            movedRoots.push(root.path)
+          } catch (error) {
+            report.errors.push({ id: 'folder', path: root.path, message: errorMessage(error) })
+          }
+        }
+      } else {
+        for (const root of safety.roots) {
+          report.folderSkipped.push({
+            path: root.path,
+            reason: root.exclusive ? 'not-requested' : 'shared',
+            ...(root.exclusive ? {} : { sharedWith: root.sharedWith }),
           })
-          report.folderMoved = true
-        } catch (error) {
-          report.errors.push({ id: 'folder', message: errorMessage(error) })
         }
       }
       if (body?.deleteSnapshots !== false) {
-        const rows = this.store.snapshotsForWorkspace(workspace.path)
-        for (const row of rows) await this.store.removeSnapshot(row.id)
+        const rows = [...this.store.snapshotsForWorkspace(workspaceId, workspace.mainPath)]
+        // Legacy path buckets still owned by this workspace's sessions can be
+        // removed too; snapshots of other workspaces sharing the directory are
+        // never touched.
+        for (const row of this.store.allSnapshots()) {
+          if (row.workspaceId == null && memberIds.has(row.sessionId)) rows.push(row)
+        }
+        const seen = new Set()
+        for (const row of rows) {
+          if (seen.has(row.id)) continue
+          seen.add(row.id)
+          await this.store.removeSnapshot(row.id)
+        }
       }
 
       this.jobs.begin(job, 'verify')
@@ -650,7 +874,7 @@ class Runtime {
         && registry.list().some(item => String(item.id) === workspaceId)
       report.residue = {
         clean: !stillThere && (report.errors.length === 0),
-        items: stillThere ? [{ kind: 'workspace-registration', path: workspace.path ?? '' }] : [],
+        items: stillThere ? [{ kind: 'workspace-registration', path: workspace.mainPath ?? '' }] : [],
       }
       report.ok = report.errors.length === 0
       this.jobs.finish(job, report)
@@ -661,41 +885,107 @@ class Runtime {
     }
   }
 
-  /** Put a restored session back into the workspace its stored cwd belongs to. */
+  /**
+   * Put a restored session back into the workspace recorded in its trash meta.
+   * Without a recorded workspaceId the recorded environment id is used, and
+   * only then a cwd match when exactly one workspace owns that directory.
+   */
   async reattachSession(sessionId, workspaceId) {
     const registry = this.ctx.get('workspaceRegistry')
-    if (registry === undefined || typeof registry.list !== 'function') return null
-    let workspaces = []
-    try {
-      workspaces = registry.list() ?? []
-    } catch {
-      return null
+    if (registry === undefined || typeof registry.list !== 'function') {
+      return { ok: false, attached: null, reason: 'no-registry', message: '没有工作区注册表，对话留在未分组' }
     }
-    let target = typeof workspaceId === 'string' && workspaceId !== ''
-      ? workspaces.find(item => String(item.id) === workspaceId)
-      : undefined
-    if (target === undefined) {
-      let cwd = ''
+    const workspaces = await listWorkspaces(this.ctx)
+    const recorded = typeof workspaceId === 'string' ? workspaceId : ''
+    let target = null
+    let source = ''
+    let reason = ''
+    let message = ''
+    if (recorded !== '') {
+      target = workspaces.find(item => item.id === recorded) ?? null
+      if (target === null) {
+        return { ok: false, attached: null, reason: 'workspace-missing', message: '记录的原工作区已不存在，对话留在未分组' }
+      }
+      source = 'recorded-workspace'
+    } else {
+      // Old trash entries: the Session log may still name its environment.
+      let envId = ''
       try {
-        const session = (await listSessions(this.ctx)).find(item => item.id === sessionId)
-        cwd = typeof session?.cwd === 'string' ? session.cwd : ''
+        envId = await recordedEnvironmentId(this.ctx, sessionId)
       } catch {
-        cwd = ''
+        envId = ''
       }
-      if (cwd !== '') {
-        target = workspaces.find(item => typeof item.path === 'string' && samePath(item.path, cwd))
+      if (envId !== '') {
+        const matches = workspaces.filter(item => item.environmentId === envId)
+        if (matches.length === 1) {
+          target = matches[0]
+          source = 'recorded-environment'
+        }
+      }
+      if (target === null) {
+        let cwd = ''
+        try {
+          const session = (await listSessions(this.ctx)).find(item => item.id === sessionId)
+          if (typeof session?.cwd === 'string' && session.cwd !== '') {
+            const info = await sessionRoots(this.ctx, { header: session }).catch(() => ({ cwd: '' }))
+            cwd = info.cwd || normalizePath(session.cwd)
+          }
+        } catch {
+          cwd = ''
+        }
+        if (cwd !== '') {
+          const matches = workspaces.filter(item => item.roots.some(root => samePath(root, cwd))
+            || samePath(item.mainPath, cwd))
+          if (matches.length === 1) {
+            target = matches[0]
+            source = 'legacy-path'
+          } else if (matches.length > 1) {
+            reason = 'ambiguous'
+            message = '多个工作区共用这个目录，无法确定原工作区，对话留在未分组'
+          }
+        }
       }
     }
-    if (target === undefined || typeof target.attachSession !== 'function') return null
+    if (target === null) {
+      return {
+        ok: false,
+        attached: null,
+        reason: reason || 'no-workspace',
+        message: message || '找不到原工作区，对话留在未分组',
+      }
+    }
+    const existing = workspaces.find(item => item.sessionIds.includes(sessionId)) ?? null
+    if (existing !== null && existing.id !== target.id) {
+      return {
+        ok: false,
+        attached: null,
+        reason: 'owned-by-other',
+        message: `这个对话已属于另一个工作区（${existing.title || existing.id}），未改挂`,
+      }
+    }
+    const attach = target.raw?.attachSession
+    if (typeof attach !== 'function') {
+      return { ok: false, attached: null, reason: 'unsupported', message: '工作区不支持重新挂载会话' }
+    }
     try {
-      await target.attachSession(sessionId)
-    } catch {
-      return null
+      if (existing === null) await attach.call(target.raw, sessionId)
+    } catch (error) {
+      return { ok: false, attached: null, reason: 'attach-failed', message: `重新挂回工作区失败：${errorMessage(error)}` }
     }
     return {
-      id: String(target.id),
-      path: target.path ?? '',
-      title: target.title ?? target.displayTitle ?? '',
+      ok: true,
+      attached: {
+        id: target.id,
+        workspaceId: target.id,
+        path: target.mainPath,
+        title: target.title,
+        roots: target.roots,
+        environmentId: target.environmentId,
+        source,
+        alreadyAttached: existing !== null,
+      },
+      reason: '',
+      message: '',
     }
   }
 
@@ -954,10 +1244,11 @@ export function apply(ctx) {
           },
         }
       }
+      const workspaceId = String(body?.workspaceId ?? '')
       const workspacePath = String(body?.workspacePath ?? '')
-      if (workspacePath === '') throw new Error('缺少工作区路径')
+      if (workspaceId === '' && workspacePath === '') throw new Error('缺少工作区 id')
       if (body?.confirmed !== true) throw new Error('缺少确认')
-      const report = await runtime.undoWorkspace(workspacePath, options)
+      const report = await runtime.undoWorkspace({ workspaceId, workspacePath }, options)
       const cascade = report.cascade ?? { count: 0, children: [], errors: 0 }
       const sessionDeleted = report.restore?.cancelled !== true && report.cleanup?.cancelled !== true
       return {
@@ -1003,17 +1294,19 @@ export function apply(ctx) {
       if (id === '') throw new Error('缺少条目 id')
       const meta = await runtime.store.trashRestore(id)
       let attached = null
+      let attachReport = null
       if (meta?.kind === 'session-log' && meta?.isSubagent !== true && typeof meta.sessionId === 'string') {
-        attached = await runtime.reattachSession(meta.sessionId,
+        attachReport = await runtime.reattachSession(meta.sessionId,
           typeof meta.workspaceId === 'string' ? meta.workspaceId : '')
+        attached = attachReport.attached ?? null
       }
-      return { ok: true, meta, attached }
+      return { ok: true, meta, attached, attachReport }
     })],
     ['/session/attach', jsonRoute(async (req, body) => {
       const sessionId = String(body?.sessionId ?? '')
       if (sessionId === '') throw new Error('缺少会话 id')
-      const attached = await runtime.reattachSession(sessionId, String(body?.workspaceId ?? ''))
-      return { ok: true, attached }
+      const attachReport = await runtime.reattachSession(sessionId, String(body?.workspaceId ?? ''))
+      return { ok: true, attached: attachReport.attached ?? null, attachReport }
     })],
     ['/trash/purge', jsonRoute(async (req, body) => {
       const id = String(body?.id ?? '')
@@ -1032,7 +1325,15 @@ export function apply(ctx) {
       const backupId = String(body?.backupId ?? '')
       if (backupId === '') throw new Error('缺少备份 id')
       if (body?.confirmed !== true) throw new Error('缺少确认')
-      const result = await startRestore(runtime.store, backupId)
+      const result = await startRestore(runtime.store, backupId, {
+        allowRemigration: body?.allowRemigration === true,
+      })
+      return { ok: true, ...result }
+    })],
+    ['/backup/check', jsonRoute(async (req, body) => {
+      const backupId = String(body?.backupId ?? '')
+      if (backupId === '') throw new Error('缺少备份 id')
+      const result = await inspectBackupRestore(runtime.store, backupId)
       return { ok: true, ...result }
     })],
     ['/backup/delete', jsonRoute(async (req, body) => {

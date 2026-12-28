@@ -238,7 +238,7 @@ test('ownershipFor reports the parent and root conversation of a subagent', asyn
   })
 })
 
-test('index.json migrates from version 1 to version 2', async () => {
+test('index.json migrates from version 1 to version 3 and keeps legacy path buckets', async () => {
   await withTempHome(async (home) => {
     const dataRoot = join(home, 'conversation-snapshot')
     await mkdir(dataRoot, { recursive: true })
@@ -256,14 +256,14 @@ test('index.json migrates from version 1 to version 2', async () => {
     }))
     const store = new Store(fakeCtx)
     await store.open()
-    assert.equal(store.index.version, 2)
+    assert.equal(store.index.version, 3)
     assert.equal(store.index.settings.keepDays, 3)
     assert.deepEqual(store.index.settings.excludes, ['.git'])
     assert.deepEqual(store.index.cascadeLog, [])
     assert.equal(store.index.workspaces.w1.snapshots[0].id, 'snap-1')
     assert.equal(store.index.sessions['session-1'].snapshotId, 'snap-1')
     const raw = JSON.parse(await readFile(join(dataRoot, 'index.json'), 'utf8'))
-    assert.equal(raw.version, 2)
+    assert.equal(raw.version, 3)
     assert.ok(Array.isArray(raw.cascadeLog))
   })
 })

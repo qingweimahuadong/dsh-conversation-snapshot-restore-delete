@@ -101,7 +101,7 @@ window.__ModuleLoader__.load({
       settingsAiRepair: '失败项允许让 AI 尝试修复', settingsHideTitles: '隐藏对话标题（只显示会话 id）',
       settingsTimeWindow: '扫描对话期间新建但无工具记录的文件', save: '保存设置', saved: '已保存',
       menuUndo: '撤销新对话', menuDeleteWorkspace: '彻底删除工作区…',
-      riskTitle: '彻底删除工作区', riskBody: '将逐个停止并删除本工作区所有对话（含已归档），删除它们的文件与记录，并移除工作区。文件会先进回收站，但这是破坏性操作。',
+      riskTitle: '彻底删除工作区', riskBody: '将按工作区成员逐一停止并删除本工作区所有对话（含已归档；按 workspaceId 的 sessionIds 枚举，不按目录猜），删除它们的文件与记录，并移除工作区。文件会先进回收站，但这是破坏性操作。共享目录里的文件不会动。',
       riskDisclaimer: '免责声明：因误删造成的损失由操作者承担。建议先创建一次备份。',
       riskAck: '我已阅读并理解，愿意承担风险', optFolder: '同时把工作区文件夹移入回收站',
       optSnapshots: '删除相关快照', optRollback: '先回滚有快照的对话再删除',
@@ -242,6 +242,27 @@ window.__ModuleLoader__.load({
       linesDeletedByOther: '{count} 个文件是被其他对话删除的，未恢复',
       linesSessionNotDeleted: '已停止，对话记录未删除',
       linesCancelled: '已停止，已处理的保持',
+      planRootsTitle: '本对话的可写目录（主目录 + 跟随环境的目录）',
+      planWorkspace: '工作区：{title}',
+      previewRoots: '快照记录的可写目录：',
+      previewUnavailableRoots: '以下记录的工作目录已不可用，本次会跳过：{paths}',
+      previewUnbaselinedRoots: '环境在快照后新增了目录：本次只清理本对话在那里新建的文件，不恢复那里的旧文件：{paths}',
+      previewUnbaselinedKept: '新增目录里被改过的旧文件（没有快照基线，保留）',
+      rootSharedBadge: '共享',
+      riskSharedFolders: '注意：有些目录与其他工作区或对话共享（或互相包含）。这些目录即使勾选也不会移入回收站，里面的文件也会保留。',
+      optFolder: '同时把工作区独占的文件夹移入回收站（共享目录会跳过）',
+      workspaceNoExclusiveFolder: '这个工作区没有独占的文件夹，不能移入回收站。',
+      linesFoldersMoved: '已将 {count} 个工作区文件夹移入回收站',
+      linesFoldersSkipped: '{count} 个文件夹未移入回收站（共享或未勾选）',
+      linesSharedFilesKept: '{count} 个文件位于共享目录中，已保留',
+      linesUnbaselinedRoots: '{count} 个环境目录是快照之后新增的',
+      trashUngroupedAfterRestore: '{count} 个对话找不到原工作区，留在未分组',
+      backupLegacyConfirm: '这个备份来自旧版 DSH 或旧版插件（{version}）。还原后首次启动会重新迁移 workspace/schedule 数据，而且不能退回旧版。仍要还原？',
+      backupLegacyVersionUnknown: '未记录版本',
+      backupNewerRefused: '不能还原这个备份：{reasons}',
+      backupCheckFailed: '检查备份兼容性失败：{reason}',
+      backupVersionLine: 'DSH {dsh} · workspace v{workspace} · schedule v{schedule}',
+      backupWarningsTitle: '兼容性提示',
     }
     const EN = {
       settingsLabel: 'Conversation cleanup',
@@ -319,7 +340,7 @@ window.__ModuleLoader__.load({
       settingsAiRepair: 'Allow AI to repair failed items', settingsHideTitles: 'Hide conversation titles',
       settingsTimeWindow: 'Scan files created during the conversation without a tool record', save: 'Save settings', saved: 'Saved',
       menuUndo: 'Undo new conversation', menuDeleteWorkspace: 'Delete workspace completely…',
-      riskTitle: 'Delete workspace completely', riskBody: 'Every conversation in this workspace (including archived ones) will be stopped and deleted together with its files and records, then the workspace is removed. Files move to trash first, but this is destructive.',
+      riskTitle: 'Delete workspace completely', riskBody: 'Every conversation accounted by this workspace (including archived ones; enumerated by the workspace\'s sessionIds, never guessed from directories) is stopped and deleted together with its files and records, then the workspace is removed. Files move to trash first, but this is destructive. Files in shared directories are never touched.',
       riskDisclaimer: 'Disclaimer: losses caused by an accidental deletion are the operator\'s responsibility. Creating a backup first is recommended.',
       riskAck: 'I have read and understood, and accept the risk', optFolder: 'Also move the workspace folder to trash',
       optSnapshots: 'Delete related snapshots', optRollback: 'Restore conversations that have snapshots first',
@@ -460,6 +481,27 @@ window.__ModuleLoader__.load({
       linesDeletedByOther: '{count} files were deleted by other conversations and were not restored',
       linesSessionNotDeleted: 'Stopped; the conversation records were not deleted',
       linesCancelled: 'Stopped; already processed items are kept',
+      planRootsTitle: 'Writable directories of this conversation (main folder + followed environment)',
+      planWorkspace: 'Workspace: {title}',
+      previewRoots: 'Writable directories recorded by this snapshot:',
+      previewUnavailableRoots: 'These recorded directories are unavailable and will be skipped: {paths}',
+      previewUnbaselinedRoots: 'The environment added directories after the snapshot: only files created there by this conversation are cleaned, older files there are not restored: {paths}',
+      previewUnbaselinedKept: 'Pre-existing files changed in added directories (no snapshot baseline, kept)',
+      rootSharedBadge: 'shared',
+      riskSharedFolders: 'Note: some directories are shared with (or contain) another workspace or conversation. They are never moved to trash even when checked, and files inside them are kept.',
+      optFolder: 'Also move this workspace\'s exclusive folders to trash (shared directories are skipped)',
+      workspaceNoExclusiveFolder: 'This workspace has no exclusive folder that can be moved to trash.',
+      linesFoldersMoved: 'Moved {count} workspace folder(s) to trash',
+      linesFoldersSkipped: '{count} folder(s) were not moved to trash (shared or not requested)',
+      linesSharedFilesKept: '{count} file(s) inside shared directories were kept',
+      linesUnbaselinedRoots: '{count} environment directories were added after the snapshot',
+      trashUngroupedAfterRestore: '{count} conversation(s) could not find their original workspace and stay ungrouped',
+      backupLegacyConfirm: 'This backup came from an older DSH or plugin version ({version}). On first start the workspace/schedule data will be migrated again and cannot be rolled back. Restore anyway?',
+      backupLegacyVersionUnknown: 'version not recorded',
+      backupNewerRefused: 'This backup cannot be restored: {reasons}',
+      backupCheckFailed: 'Backup compatibility check failed: {reason}',
+      backupVersionLine: 'DSH {dsh} · workspace v{workspace} · schedule v{schedule}',
+      backupWarningsTitle: 'Compatibility notes',
     }
     const T = String(navigator.language || '').toLowerCase().startsWith('zh') ? ZH : EN
 
@@ -680,12 +722,18 @@ window.__ModuleLoader__.load({
         if (raw === null) return
         sessionStorage.removeItem(RESTORE_FLAG_KEY)
         let at = 0
+        let ungrouped = 0
         try {
-          at = Number(JSON.parse(raw)?.at ?? 0)
+          const parsed = JSON.parse(raw)
+          at = Number(parsed?.at ?? 0)
+          ungrouped = Number(parsed?.ungrouped ?? 0) || 0
         } catch {
           at = Number(raw) || 0
         }
-        if (Number.isFinite(at) && at > 0 && Date.now() - at < 60_000) toast(T.restoredReloaded, 'ok')
+        if (Number.isFinite(at) && at > 0 && Date.now() - at < 60_000) {
+          const extra = ungrouped > 0 ? ` · ${format(T.trashUngroupedAfterRestore, { count: ungrouped })}` : ''
+          toast(`${T.restoredReloaded}${extra}`, ungrouped > 0 ? 'warn' : 'ok')
+        }
       } catch {
         /* storage is unavailable in private modes */
       }
@@ -941,11 +989,25 @@ window.__ModuleLoader__.load({
         const heading = document.createElement('h3')
         heading.textContent = `${T.restorePreviewTitle}${title === '' ? '' : `：${title}`}`
         card.appendChild(heading)
-        if (typeof plan?.snapshot?.workspacePath === 'string' && plan.snapshot.workspacePath !== '') {
+        const roots = Array.isArray(plan?.snapshot?.roots) && plan.snapshot.roots.length > 0
+          ? plan.snapshot.roots
+          : (typeof plan?.snapshot?.workspacePath === 'string' && plan.snapshot.workspacePath !== ''
+            ? [{ path: plan.snapshot.workspacePath, role: 'cwd', available: true, baseline: true }]
+            : [])
+        if (roots.length > 0) {
           const sub = document.createElement('div')
-          sub.className = 'dcs-mono dcs-muted'
-          sub.textContent = plan.snapshot.workspacePath
+          sub.className = 'dcs-muted'
+          sub.textContent = plan?.snapshot?.workspaceTitle
+            ? `${T.planWorkspace.replace('{title}', plan.snapshot.workspaceTitle)} · ${T.previewRoots}`
+            : T.previewRoots
           card.appendChild(sub)
+          for (const root of roots) {
+            const line = document.createElement('div')
+            line.className = 'dcs-mono dcs-muted'
+            const reason = root.available === false ? ` · ${root.reason ?? T.unknown}` : ''
+            line.textContent = `${root.path}${reason}`
+            card.appendChild(line)
+          }
         }
         const counts = plan?.counts ?? {}
         const summary = document.createElement('div')
@@ -984,6 +1046,22 @@ window.__ModuleLoader__.load({
           const note = document.createElement('div')
           note.className = 'dcs-warn'
           note.textContent = format(T.previewIncomplete, { reason: plan.incompleteReason || '' })
+          card.appendChild(note)
+        }
+        const unavailableRoots = Array.isArray(plan?.unavailableRoots) ? plan.unavailableRoots : []
+        if (unavailableRoots.length > 0) {
+          const note = document.createElement('div')
+          note.className = 'dcs-warn'
+          note.textContent = format(T.previewUnavailableRoots, {
+            paths: unavailableRoots.map(root => `${root.path}（${root.reason}）`).join(' · '),
+          })
+          card.appendChild(note)
+        }
+        const unbaselinedRoots = Array.isArray(plan?.unbaselinedRoots) ? plan.unbaselinedRoots : []
+        if (unbaselinedRoots.length > 0) {
+          const note = document.createElement('div')
+          note.className = 'dcs-warn'
+          note.textContent = format(T.previewUnbaselinedRoots, { paths: unbaselinedRoots.join(' · ') })
           card.appendChild(note)
         }
         if (busySelf) {
@@ -1413,12 +1491,26 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function undoByWorkspace(workspacePath) {
+    async function undoByWorkspace(target) {
       try {
         const state = await api('/state')
-        const key = normalizePathKey(workspacePath)
-        const snapshot = (state.snapshots || []).find(item =>
-          !item.undoneAt && (key === '' || normalizePathKey(item.workspacePath) === key))
+        const workspaceId = typeof target?.workspaceId === 'string' ? target.workspaceId : ''
+        const key = normalizePathKey(target?.path ?? '')
+        const snapshots = (state.snapshots || []).filter(item => !item.undoneAt)
+        let snapshot = workspaceId === ''
+          ? undefined
+          : snapshots.find(item => item.workspaceId === workspaceId)
+        if (snapshot === undefined && key !== '') {
+          // Legacy snapshots without workspaceId: only when the directory is
+          // owned by at most one workspace, otherwise ownership is ambiguous.
+          const matches = (state.workspaces || []).filter(workspace =>
+            normalizePathKey(workspace.mainPath) === key
+            || (workspace.roots || []).some(root => normalizePathKey(root.path) === key))
+          const legacy = snapshots.filter(item => !item.workspaceId && (
+            normalizePathKey(item.workspacePath) === key
+            || (item.roots || []).some(root => normalizePathKey(root.path) === key)))
+          if (legacy.length > 0 && matches.length <= 1) snapshot = legacy[0]
+        }
         if (snapshot === undefined) {
           showResultDialog('info', T.notice, [T.noSnapshot])
           return
@@ -1443,8 +1535,32 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function openWorkspaceDeleteDialog(target) {
+    async function openWorkspaceDeleteDialog(target) {
       ensureStyle()
+      let workspace = null
+      try {
+        const state = await api('/state')
+        const rows = Array.isArray(state.workspaces) ? state.workspaces : []
+        workspace = rows.find(row => row.id === target?.workspaceId) ?? null
+        if (workspace === null && typeof target?.path === 'string' && target.path !== '') {
+          const key = normalizePathKey(target.path)
+          const matches = rows.filter(row => normalizePathKey(row.mainPath) === key
+            || (row.roots || []).some(root => normalizePathKey(root.path) === key))
+          if (matches.length === 1) workspace = matches[0]
+        }
+      } catch {
+        workspace = null
+      }
+      const workspaceId = typeof workspace?.id === 'string' && workspace.id !== ''
+        ? workspace.id
+        : String(target?.workspaceId ?? '')
+      const workspaceRoots = Array.isArray(workspace?.roots)
+        ? workspace.roots
+        : (typeof target?.path === 'string' && target.path !== ''
+          ? [{ path: target.path, exclusive: true, sharedWith: [] }]
+          : [])
+      const sharedRoots = workspaceRoots.filter(root => root.exclusive === false || (root.sharedWith || []).length > 0)
+      const exclusiveRoots = workspaceRoots.filter(root => root.exclusive !== false)
       const overlay = document.createElement('div')
       overlay.className = 'dcs-overlay'
       const card = document.createElement('div')
@@ -1453,10 +1569,24 @@ window.__ModuleLoader__.load({
       heading.textContent = T.riskTitle
       const sub = document.createElement('div')
       sub.className = 'dcs-muted'
-      sub.textContent = target?.displayTitle ?? target?.path ?? ''
+      sub.textContent = workspace?.title ?? target?.displayTitle ?? target?.path ?? ''
+      const roots = document.createElement('div')
+      roots.className = 'dcs-list'
+      for (const root of workspaceRoots) {
+        const line = document.createElement('div')
+        line.className = 'dcs-mono dcs-muted'
+        const shared = root.exclusive === false || (root.sharedWith || []).length > 0
+        line.textContent = `${root.path}${shared ? ` · ${T.rootSharedBadge}` : ''}`
+        roots.appendChild(line)
+      }
       const warn = document.createElement('div')
       warn.className = 'dcs-warn'
       warn.textContent = T.riskBody
+      const sharedWarn = sharedRoots.length === 0 ? null : document.createElement('div')
+      if (sharedWarn !== null) {
+        sharedWarn.className = 'dcs-warn'
+        sharedWarn.textContent = T.riskSharedFolders
+      }
       const disclaimer = document.createElement('div')
       disclaimer.className = 'dcs-danger'
       disclaimer.textContent = T.riskDisclaimer
@@ -1473,6 +1603,8 @@ window.__ModuleLoader__.load({
       }
       const ack = option(T.riskAck, false)
       const fold = option(T.optFolder, false)
+      fold.box.disabled = exclusiveRoots.length === 0
+      if (exclusiveRoots.length === 0) fold.box.checked = false
       const snaps = option(T.optSnapshots, true)
       const rollback = option(T.optRollback, true)
       const actions = document.createElement('div')
@@ -1486,28 +1618,50 @@ window.__ModuleLoader__.load({
       ok.disabled = true
       ack.box.onchange = () => { ok.disabled = ack.box.checked !== true }
       actions.append(cancel, ok)
-      card.append(heading, sub, warn, disclaimer, ack.row, fold.row, snaps.row, rollback.row, actions)
+      const noExclusive = exclusiveRoots.length === 0 ? document.createElement('div') : null
+      if (noExclusive !== null) {
+        noExclusive.className = 'dcs-hint'
+        noExclusive.textContent = T.workspaceNoExclusiveFolder
+      }
+      card.append(heading, sub, roots, warn, ...(sharedWarn === null ? [] : [sharedWarn]), disclaimer, ack.row, fold.row, ...(noExclusive === null ? [] : [noExclusive]), snaps.row, rollback.row, actions)
       overlay.appendChild(card)
       document.body.appendChild(overlay)
       cancel.onclick = () => overlay.remove()
       overlay.onclick = (event) => { if (event.target === overlay) overlay.remove() }
       ok.onclick = async () => {
+        if (workspaceId === '') {
+          showFailure(new Error(T.failedTitle))
+          overlay.remove()
+          return
+        }
         overlay.remove()
         const progress = openProgress(T.deletingWorkspace)
         try {
           const result = await api('/workspace/delete', {
-            workspaceId: target?.workspaceId,
+            workspaceId,
             ack: true,
-            removeFolder: fold.box.checked === true,
+            removeFolder: fold.box.checked === true && exclusiveRoots.length > 0,
             deleteSnapshots: snaps.box.checked === true,
             rollbackFirst: rollback.box.checked === true,
           })
-          const failed = result.report?.errors?.length ?? 0
-          const handled = result.report?.sessions?.length ?? 0
+          const report = result.report ?? {}
+          const failed = report.errors?.length ?? 0
+          const handled = report.sessions?.length ?? 0
+          const lines = [format(T.linesWorkspace, { sessions: handled, errors: failed })]
+          if ((report.folderMovedPaths?.length ?? 0) > 0) {
+            lines.push(format(T.linesFoldersMoved, { count: report.folderMovedPaths.length }))
+          }
+          if ((report.folderSkipped?.length ?? 0) > 0) {
+            lines.push(format(T.linesFoldersSkipped, { count: report.folderSkipped.length }))
+          }
+          if ((report.skippedShared?.length ?? 0) > 0) {
+            lines.push(format(T.linesSharedFilesKept, { count: report.skippedShared.length }))
+          }
+          for (const warning of report.warnings ?? []) lines.push(String(warning))
           showResultDialog(
             failed === 0 ? 'success' : 'error',
             failed === 0 ? T.okWorkspaceDeleted : T.failedTitle,
-            [format(T.linesWorkspace, { sessions: handled, errors: failed })])
+            lines)
         } catch (error) {
           showFailure(error)
         } finally {
@@ -1589,6 +1743,12 @@ window.__ModuleLoader__.load({
       }
       const cascadeChildren = Array.isArray(plan?.cascade?.children) ? plan.cascade.children : []
       const cascadeCount = Math.max(cascadeChildren.length, Number(plan?.cascade?.count) || 0)
+      if (Array.isArray(plan?.roots) && plan.roots.length > 0) {
+        const rootsHint = document.createElement('div')
+        rootsHint.className = 'dcs-hint'
+        rootsHint.textContent = `${T.planRootsTitle}：${plan.roots.map(root => root.path).join(' · ')}`
+        body.appendChild(rootsHint)
+      }
       if (plan?.session?.origin === 'subagent') {
         const relation = document.createElement('div')
         relation.className = 'dcs-hint'
@@ -1964,7 +2124,11 @@ window.__ModuleLoader__.load({
                 })),
                 h('td', null,
                   h('div', null, h('strong', null, snapshotName(row))),
-                  h('div', { className: 'dcs-mono dcs-muted' }, row.workspacePath)),
+                  h('div', { className: 'dcs-mono dcs-muted' },
+                    row.workspaceTitle ? `${row.workspaceTitle} · ` : '',
+                    Array.isArray(row.roots) && row.roots.length > 0
+                      ? row.roots.map(root => root.path ?? root).join(' · ')
+                      : row.workspacePath)),
                 h('td', null, fmtTime(row.createdAt)),
                 h('td', null, row.files ?? 0),
                 h('td', null, fmtBytes(row.bytesStored ?? row.bytesRaw ?? 0)),
@@ -2062,6 +2226,10 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dcs-mono' }, row.path),
             h('span', { className: 'dcs-muted' }, ` · ${fmtBytes(row.size)}${row.tool ? ` · ${row.tool}` : ''}${row.confidence === 'low' ? ' · 推测' : ''}`)))))
       const planNode = plan === null ? null : h('div', { className: 'dcs-panel' },
+        (Array.isArray(plan.roots) && plan.roots.length > 0)
+          ? h('div', { className: 'dcs-hint' },
+            `${T.planRootsTitle}：${plan.roots.map(root => root.path).join(' · ')}`)
+          : null,
         h('div', { className: 'dcs-row' },
           h('strong', null, T.records),
           h('span', { className: 'dcs-badge' }, `${plan.records.directories.length} dirs`),
@@ -2338,16 +2506,21 @@ window.__ModuleLoader__.load({
           let restored = 0
           let failed = 0
           let reload = false
+          let ungrouped = 0
           for (const item of ordered) {
             try {
-              await api('/trash/restore', { id: item.id })
+              const response = await api('/trash/restore', { id: item.id })
               restored += 1
               if (item.kind === 'session-log' && item.isSubagent !== true) reload = true
+              if (item.kind === 'session-log' && item.isSubagent !== true
+                && response?.attachReport && response.attachReport.ok !== true) {
+                ungrouped += 1
+              }
             } catch {
               failed += 1
             }
           }
-          return { restored, failed, reload }
+          return { restored, failed, reload, ungrouped }
         }, undefined, null)
         if (result === undefined) return
         if (result.failed > 0) {
@@ -2355,11 +2528,16 @@ window.__ModuleLoader__.load({
           return
         }
         if (result.reload === true) {
-          try { sessionStorage.setItem(RESTORE_FLAG_KEY, JSON.stringify({ at: Date.now() })) } catch { }
+          try {
+            sessionStorage.setItem(RESTORE_FLAG_KEY, JSON.stringify({ at: Date.now(), ungrouped: result.ungrouped }))
+          } catch { }
           flashAndReload()
           return
         }
-        showResultDialog('success', T.okTrashRestored, [format(T.trashRestoredCount, { count: result.restored })])
+        showResultDialog('success', T.okTrashRestored, [
+          format(T.trashRestoredCount, { count: result.restored }),
+          ...(result.ungrouped > 0 ? [format(T.trashUngroupedAfterRestore, { count: result.ungrouped })] : []),
+        ])
       }
       const purgeItems = async (list) => {
         if (list.length === 0) return
@@ -2469,6 +2647,14 @@ window.__ModuleLoader__.load({
       const backups = state.backups ?? []
       const last = state.lastRestore
       const lastErrors = last?.errors?.length ?? 0
+      const versionText = (backup) => {
+        if (!backup?.dshVersion && !backup?.storages) return ''
+        return format(T.backupVersionLine, {
+          dsh: backup.dshVersion ?? '—',
+          workspace: backup.storages?.workspace ?? '—',
+          schedule: backup.storages?.schedule ?? '—',
+        })
+      }
       return h('div', { className: 'dcs-panel' },
         last === null || last === undefined ? null : h('div', { className: lastErrors > 0 ? 'dcs-warn' : 'dcs-muted' },
           h('strong', null, T.lastRestoreTitle),
@@ -2500,7 +2686,9 @@ window.__ModuleLoader__.load({
           : h('table', { className: 'dcs-table' },
             h('thead', null, h('tr', null, h('th', null, T.backupList), h('th', null, T.colTime), h('th', null, T.colFiles), h('th', null, T.colSize), h('th', null, T.colActions))),
             h('tbody', null, backups.map(backup => h('tr', { key: backup.id },
-              h('td', null, backup.name, h('div', { className: 'dcs-mono dcs-muted' }, backup.id)),
+              h('td', null, backup.name,
+                h('div', { className: 'dcs-mono dcs-muted' }, backup.id),
+                versionText(backup) === '' ? null : h('div', { className: 'dcs-mono dcs-muted' }, versionText(backup))),
               h('td', null, fmtTime(backup.createdAt)),
               h('td', null, backup.files ?? 0),
               h('td', null, fmtBytes(backup.bytesRaw ?? 0)),
@@ -2508,8 +2696,34 @@ window.__ModuleLoader__.load({
                 h('button', {
                   className: 'dcs-btn dcs-btnDanger', disabled: busy,
                   onClick: async () => {
+                    let check = null
+                    try {
+                      check = await api('/backup/check', { backupId: backup.id })
+                    } catch (error) {
+                      showFailure(new Error(format(T.backupCheckFailed, { reason: String(error?.message ?? error) })))
+                      return
+                    }
+                    const compat = check?.compatibility ?? {}
+                    if (compat.refused === true) {
+                      showFailure(new Error(format(T.backupNewerRefused, {
+                        reasons: (compat.issues || []).map(issue => issue.message).join('；'),
+                      })))
+                      return
+                    }
                     if (!window.confirm(T.backupConfirm)) return
-                    await action(() => api('/backup/restore', { backupId: backup.id, confirmed: true }),
+                    let allowRemigration = false
+                    if (compat.needsConfirm === true) {
+                      const warnings = (compat.warnings || []).join('\n')
+                      const version = compat.backup?.dshVersion || T.backupLegacyVersionUnknown
+                      const message = [warnings, format(T.backupLegacyConfirm, { version })]
+                        .filter(line => typeof line === 'string' && line !== '')
+                        .join('\n\n')
+                      if (!window.confirm(message)) return
+                      allowRemigration = true
+                    }
+                    await action(() => api('/backup/restore', {
+                      backupId: backup.id, confirmed: true, allowRemigration,
+                    }),
                       T.backupRestore, { title: T.okBackupRestore, lines: [T.linesRestart] })
                   },
                 }, T.backupRestore),
@@ -2661,7 +2875,7 @@ window.__ModuleLoader__.load({
           id: 'undo',
           label: T.menuUndo,
           icon: { key: UNDO_KEY },
-          run: () => { void undoByWorkspace(target?.path ?? '') },
+          run: () => { void undoByWorkspace(target ?? {}) },
         }],
       }), 'conversation-snapshot: undo menu')
       ctx.effect(() => menus.register({
