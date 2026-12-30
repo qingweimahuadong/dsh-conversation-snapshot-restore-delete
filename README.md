@@ -1,5 +1,7 @@
 # dsh-conversation-snapshot-restore-delete
 
+> **v2.0.2 · DSH 0.4.0-rc.2 compatibility (2026-12-31):** supported range is now `engines.dsh: ^0.4.0-rc.2`, and the version reported by the plugin state endpoint now matches `package.json`. DSH 0.4.0-rc.2 changes only default text-file modes and turn-tail fork-button visibility, so snapshot, restore, deletion, backup and schedule flows need no API migration. The full suite passed **76/76** with rc.2 fixtures, including an assertion that backups written by 0.4.0-rc.1 are accepted by an rc.2 runtime; destructive tests used temporary DSH homes.
+
 > **v2.0.1 · DSH 0.4.0-rc.1 stability fixes (2026-12-28):** new-session snapshots now wait for the workspace attach before capturing `workspaceId`/environment roots; workspace deletion preflights every member and aborts before unregistering or moving folders if a member is running or any deletion fails; a workspace's own subagent/side conversations no longer make its roots look shared; standalone subagent deletion is refused early with a message guiding the user to the main conversation; and DSH 0.4 schedule discovery now reads `{items}` across active/paused states and removes both session-target and workspace-target tasks. Supported range remains `engines.dsh: ^0.4.0-rc.1`.
 
 > **v2.0.0 · DSH 0.4.0-rc.1 workspace migration (2026-12-28):** supported range is now `engines.dsh: ^0.4.0-rc.1`. Workspace membership is resolved by workspace/session IDs, snapshots and backups cover every environment directory, and deletion uses the official session lifecycle. Legacy single-folder snapshots and trash records remain readable and restorable; destructive tests run only in temporary DSH homes.
@@ -110,7 +112,7 @@
 
 ## 兼容性
 
-- 当前声明范围 `engines.dsh: ^0.4.0-rc.1`，兼容基线为 **DSH 0.4.0-rc.1**；完整测试使用临时 DSH home 和离线 host/route 假件运行，不接触真实 profile 或设备。`npm test` 全量 76 项通过（49 项 core/host-smoke、18 项 v3 引擎、9 项 v3 host 路由）。
+- 当前声明范围 `engines.dsh: ^0.4.0-rc.2`，兼容基线为 **DSH 0.4.0-rc.2**；完整测试使用临时 DSH home 和离线 host/route 假件运行，不接触真实 profile 或设备。`npm test` 全量 76 项通过（49 项 core/host-smoke、18 项 v3 引擎、9 项 v3 host 路由），并覆盖了 0.4.0-rc.1 备份在 rc.2 运行时上的兼容判断。
 - DSH 0.4 的 workspace v3（`defaultEnvironmentId`/`environments` 多目录、`sessionIds` 归属）、官方 `deleteSession`/`session-stop` 生命周期、Schedule v3 的 `{items}` 列表及 workspace/target 模型均按 0.4 接口处理；兼容性测试覆盖多根目录、自动快照等待 workspace attach、工作区删除失败保护、子智能体归属边界和定时任务清理。
 
 ## 安装

@@ -1003,7 +1003,7 @@ test('v3 workspaceDirectorySafety treats own subagent and side descendants as in
 test('v3 backup manifest records DSH/storage versions and deduped environment roots', async () => {
   await withTempHome(async (home) => {
     const install = await makeDir('dsh-cs-v3-install-')
-    await writeFile(join(install, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.4.0-rc.1' }))
+    await writeFile(join(install, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.4.0-rc.2' }))
     const previousInstall = process.env.DSH_INSTALL_DIR
     process.env.DSH_INSTALL_DIR = install
     const rootA = await makeDir('dsh-cs-v3-backup-a-')
@@ -1031,9 +1031,9 @@ test('v3 backup manifest records DSH/storage versions and deduped environment ro
     const record = await createBackup(host.ctx, store, jobs, { name: 'v3 backup' })
     const manifest = JSON.parse(await readFile(join(record.dir, 'manifest.json'), 'utf8'))
     assert.equal(manifest.schemaVersion, 2)
-    assert.equal(manifest.dshVersion, '0.4.0-rc.1')
+    assert.equal(manifest.dshVersion, '0.4.0-rc.2')
     assert.deepEqual(manifest.storages, { workspace: 3, schedule: 3 })
-    assert.equal(record.dshVersion, '0.4.0-rc.1')
+    assert.equal(record.dshVersion, '0.4.0-rc.2')
     assert.deepEqual(record.storages, { workspace: 3, schedule: 3 })
     // Shared directory is backed up once; every environment root is present.
     const workspacePaths = manifest.sources.filter(source => source.kind === 'workspace').map(source => normalizePath(source.path).toLowerCase())
@@ -1059,7 +1059,7 @@ test('v3 backup manifest records DSH/storage versions and deduped environment ro
 test('v3 backup restore refuses newer data and requires confirmation for pre-0.4 remigration', async () => {
   await withTempHome(async (home) => {
     const previousVersion = process.env.DSH_RUNTIME_VERSION
-    process.env.DSH_RUNTIME_VERSION = '0.4.0-rc.1'
+    process.env.DSH_RUNTIME_VERSION = '0.4.0-rc.2'
     const root = await makeDir('dsh-cs-v3-version-')
     const backupRoot = await makeDir('dsh-cs-v3-version-backups-')
     const host = makeV3Host({ home, workspaceSpecs: [{ id: 'w', title: 'W', environmentId: 'e', roots: [root], sessionIds: [] }], sessionRows: [] })
@@ -1067,14 +1067,17 @@ test('v3 backup restore refuses newer data and requires confirmation for pre-0.4
     await store.open()
     await store.updateSettings({ backupRoot })
     const runtime = {
-      dshVersion: '0.4.0-rc.1',
+      dshVersion: '0.4.0-rc.2',
       storages: { workspace: 3, schedule: 3 },
       supportedStorages: { workspace: 3, schedule: 3 },
       minDshWithoutRemigration: '0.4.0',
     }
-    const current = { schemaVersion: 2, dshVersion: '0.4.0-rc.1', storages: { workspace: 3, schedule: 3 } }
+    const current = { schemaVersion: 2, dshVersion: '0.4.0-rc.2', storages: { workspace: 3, schedule: 3 } }
     assert.equal(backupCompatibility(current, runtime).needsConfirm, false)
     assert.equal(backupCompatibility(current, runtime).refused, false)
+    const rc1Backup = { ...current, dshVersion: '0.4.0-rc.1' }
+    assert.equal(backupCompatibility(rc1Backup, runtime).needsConfirm, false)
+    assert.equal(backupCompatibility(rc1Backup, runtime).refused, false)
     assert.equal(compareVersions('0.4.0-rc.2', '0.4.0-rc.1'), 1)
     assert.equal(compareVersions('0.4.0', '0.4.0-rc.1'), 1)
     assert.equal(compareVersions('0.3.0-rc.5', '0.4.0'), -1)

@@ -481,7 +481,7 @@ class Runtime {
     }
     return {
       ok: true,
-      version: '2.0.1',
+      version: '2.0.2',
       settings,
       sessions,
       workspaces: workspaceState,

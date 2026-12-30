@@ -9,7 +9,7 @@ import { Readable } from 'node:stream'
 // Private DSH home for this file; no real profile or storage is touched.
 const home = await mkdtemp(join(tmpdir(), 'dsh-cs-v3-host-'))
 const installDir = await mkdtemp(join(tmpdir(), 'dsh-cs-v3-host-install-'))
-await writeFile(join(installDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.4.0-rc.1' }))
+await writeFile(join(installDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.4.0-rc.2' }))
 await mkdir(join(home, 'storages'), { recursive: true })
 await writeFile(join(home, 'storages', 'workspace.json'), JSON.stringify({ unit: { name: 'workspace', version: 3 }, global: {}, tables: {} }))
 await writeFile(join(home, 'storages', 'schedule.json'), JSON.stringify({ unit: { name: 'schedule', version: 3 }, global: null, tables: {} }))
@@ -397,7 +397,7 @@ test.after(async () => {
 test('v3 state carries workspaceId, title and multiple roots; membership is not cwd', async () => {
   const state = await request('GET', '/conversation-snapshot/state')
   assert.equal(state.status, 200)
-  assert.equal(state.body.version, '2.0.1')
+  assert.equal(state.body.version, '2.0.2')
   const workspaces = state.body.workspaces ?? []
   const w1 = workspaces.find(row => row.id === 'w1')
   assert.ok(w1 !== undefined)
